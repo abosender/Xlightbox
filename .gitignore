@@ -1,0 +1,9 @@
+.pio/
+.venv/
+__pycache__/
+node_modules/
+test-results/
+dist/
+.vscode/
+include/secrets.h
+include/web_page.h

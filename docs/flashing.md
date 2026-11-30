@@ -1,0 +1,65 @@
+# Xlightbox 燒錄說明
+
+適用：ESP32-C3 SuperMini，4MB Flash，原生 USB。SSID 是 `Xlightbox`；未建立本機設定時，公開範例密碼為 `ChangeMe123`。
+
+編譯前，複製 `include/secrets.example.h` 為 `include/secrets.h`，將 `XLIGHTBOX_AP_PASSWORD` 設為自己的 8～63 碼 ASCII 密碼。`secrets.h` 已排除於 Git 與原始碼套件；本機密碼不會隨公開原始碼上傳。修改密碼需重新編譯／燒錄才會套用至裝置。
+
+## 接電腦之前
+
+先拔除外接 5V 電源及燈環線束，再用**可傳資料**的 USB 線把 SuperMini 接到電腦。不要同時接外部 5V 與電腦 USB；燒錄結束後拔除電腦 USB 再恢復燈環與外部供電。
+
+## 方法一：PlatformIO 原始碼專案
+
+安裝 VS Code 的 PlatformIO IDE，開啟含 `platformio.ini` 的專案資料夾，選擇 `xlightbox` 環境後 Build，再 Upload。或使用 PlatformIO CLI：
+
+```powershell
+pio run
+pio device list
+pio run -t upload --upload-port COM5
+pio device monitor --port COM5 --baud 115200
+```
+
+若使用本機 `.venv` 安裝 PlatformIO，可用 `.\.venv\Scripts\pio.exe` 代替 `pio`；公開儲存庫不包含虛擬環境。`COM5` 是範例，請改成實際埠號。只看到 COM1 不代表有偵測到 ESP32；可比較插拔前後的清單。
+
+固定依賴為 PlatformIO Espressif32 6.9.0（Arduino-ESP32 2.0.17）與 Adafruit NeoPixel 1.12.3。板型使用 ESP32-C3-DevKitM-1 的 4MB 編譯設定，已設定 SuperMini 原生 USB CDC 與 DIO/40MHz；不是把 DevKitM 的接腳排列當作 SuperMini 接腳排列。
+
+網頁由 `web/index.html` 在建置時嵌入 `include/web_page.h`；**不需要上傳檔案系統**。修改網頁後重新 Build/Upload 即可。不要直接修改自動產生的 header。
+
+## 方法二：直接燒錄已編譯檔
+
+先以 `pio run` 建置，會產生本機 `dist/Xlightbox-firmware.zip`；公開儲存庫不附含私人密碼的預編譯檔。解壓該套件，在解壓資料夾開啟終端機：
+
+```powershell
+python -m pip install esptool==4.5.1
+python flash.py --port COM5
+```
+
+燒錄不穩時改用 `python flash.py --port COM5 --baud 115200`。四個映像位置為：
+
+| 位址 | 檔案 |
+|---|---|
+| `0x0000` | `bootloader.bin` |
+| `0x8000` | `partitions.bin` |
+| `0xE000` | `boot_app0.bin` |
+| `0x10000` | `firmware.bin` |
+
+此配置保留 `0x9000–0xDFFF` 的 NVS 區域，不執行整片擦除，因此使用相同分割區更新時可保留燈光設定。若板子先前裝過不同分割區的程式而造成 NVS 錯誤，才考慮 `python -m esptool --chip esp32c3 --port COM5 erase_flash` 後重燒；**此操作會清除舊設定**。
+
+`SHA256SUMS.txt` 提供二進位檔校驗碼。此套件與韌體含已設定的 Wi-Fi 密碼，不應把它當成沒有憑證的公開範例。
+
+## 無法連線／沒有序列埠
+
+1. 更換資料線、USB 埠，確認系統偵測到 USB Serial/JTAG 裝置。
+2. 按住 BOOT，按下並放開 RESET，放開 BOOT，再開始 Upload；也可以按住 BOOT 插入 USB 後放開。
+3. 進入下載模式後埠號可能改變，再執行 `pio device list`。
+4. Upload 後按一次 RESET。2026-11-30 的 COM3 實板測試中，燒錄器的自動重置沒有讓 AP 出現，手動按 RESET 後正常啟動；若燒錄成功卻看不到 Xlightbox，先做此步驟。程式不會等待序列監視器，因此拔掉電腦改接供電也會啟動。
+
+USB 序列埠保持連線時，可在 115200 baud 傳送 `?` 查詢唯讀 JSON 狀態，包含 AP 初始化狀態、連線數、目前顏色／亮度、儲存狀態與執行時間，不輸出 Wi-Fi 密碼。重啟或改接充電器後埠可能消失，需重新確認實際 COM 埠。此次未成功擷取 USB 狀態回應，功能驗收採手機操作與使用者確認。
+
+## 初次使用
+
+接回燈環與 5V 電源後，燈環預設暖黃 `#FFAA46`、亮度 40%。手機連上有密碼的 `Xlightbox`，開啟彈出的設定頁；未彈出時在瀏覽器輸入 **http://192.168.4.1/**（明確使用 HTTP）。
+
+此 AP 只提供燈光設定，不提供網際網路。手機詢問時選「保持連線／仍然使用此網路」。調整後等畫面顯示「已儲存」再斷電；下次會恢復顏色、亮度和開關狀態。關燈後 Wi-Fi 仍然可用。
+
+開機完成後，長按板上 BOOT 約 3 秒可恢復並保存暖黃預設值；密碼與 SSID 不受影響。請先放開 BOOT 再按住，開機時按住 BOOT 是晶片下載模式，不是恢復功能。

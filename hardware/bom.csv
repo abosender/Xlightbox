@@ -1,0 +1,11 @@
+Reference,Quantity,Part,Specification,Notes
+U1,1,ESP32-C3 SuperMini,4MB flash assumed,User supplied; use board silk pin names
+LED1,1,WS2812 RGB ring,8 LEDs 5V DIN DOUT,User supplied; DOUT unconnected
+U2,1,SN74AHCT125N,PDIP-14 5V TTL input,Use AHCT/HCT family; not HC-only
+R1,1,330 ohm resistor,0.25W,Series data resistor close to ring DIN
+R2,1,10k ohm resistor,0.25W,GPIO4 to GND pulldown
+C1,1,1000uF electrolytic capacitor,10V or higher,Across LED 5V/GND; observe polarity
+C2,1,100nF ceramic capacitor,16V or higher,Adjacent to U2 pins 14/7
+J1,1,USB 5V power breakout/cable,USB-A 5V/GND terminal output,No PD voltage trigger; star distribution
+PS1,1,USB power supply,Regulated 5V 2A,Single supply for the whole assembly
+MISC,1,Prototype board and insulated wire,Power 22-24 AWG short runs,Connect all grounds; data preferably under 20cm

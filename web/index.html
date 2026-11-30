@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#171b24">
+<title>Xlightbox · 你的光</title>
+<style>
+:root{color-scheme:dark;--light:#ffaa46;--ink:#f4f1ea;--muted:#adb4c4;--line:#343a46}
+*{box-sizing:border-box}body{margin:0;background:#10131a;color:var(--ink);font:16px/1.6 system-ui,-apple-system,"Segoe UI",sans-serif}
+main{max-width:480px;margin:auto;padding:26px 22px 34px}header{display:flex;justify-content:space-between;align-items:center}h1{font-size:22px;letter-spacing:-.7px;margin:0}header span{font-size:12px;color:var(--muted);border:1px solid var(--line);border-radius:30px;padding:3px 10px}.intro{color:var(--muted);font-size:14px;margin:6px 0 16px}
+.preview{height:174px;display:grid;place-items:center;position:relative}.halo{height:116px;width:116px;border-radius:50%;background:var(--light);box-shadow:0 0 48px 12px color-mix(in srgb,var(--light) 30%,transparent);transition:opacity .15s}.halo:after{content:"";display:block;background:#151923;border-radius:50%;position:relative;inset:20px;width:76px;height:76px}.preview small{position:absolute;bottom:0;color:var(--muted);font-size:12px}
+.panel{background:#1b202b;border:1px solid var(--line);border-radius:20px;padding:20px;margin-top:20px}.row{display:flex;align-items:center;justify-content:space-between;gap:12px}.label{font-weight:600}button,input{font:inherit}button{cursor:pointer;color:var(--ink);background:#292f3c;border:1px solid #474f60;border-radius:12px;min-height:46px;padding:10px 15px}button:focus-visible,input:focus-visible{outline:3px solid #f8cc86;outline-offset:4px}button:disabled,input:disabled{opacity:.45;cursor:wait}#power[aria-pressed="true"]{background:#f4c88a;color:#20180c;border-color:#f4c88a}#power{min-width:76px}
+.color-row{display:flex;align-items:center;gap:14px;margin:22px 0}input[type=color]{appearance:none;-webkit-appearance:none;width:64px;height:58px;border:0;padding:0;background:none;cursor:pointer}input[type=color]::-webkit-color-swatch-wrapper{padding:0}input[type=color]::-webkit-color-swatch{border:1px solid #ffffff30;border-radius:14px}input[type=color]::-moz-color-swatch{border:1px solid #ffffff30;border-radius:14px}.color-row small{display:block;color:var(--muted);font-variant-numeric:tabular-nums}
+.swatches{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-bottom:22px}.swatches button{padding:9px 0;font-size:12px;display:grid;justify-items:center;gap:5px;background:#202632}.dot{display:block;border-radius:50%;width:20px;height:20px;background:var(--swatch)}input[type=range]{width:100%;height:36px;accent-color:#f4c88a;margin:12px 0 0}output{font-variant-numeric:tabular-nums;color:#f4c88a}.actions{display:flex;gap:10px;margin-top:18px}.actions button{flex:1}.primary{background:#f4c88a;color:#20180c;border-color:#f4c88a;font-weight:600}.status{min-height:48px;color:var(--muted);font-size:13px;margin:15px 2px 0}.status[data-error="true"]{color:#ffb2a2}footer{color:var(--muted);font-size:12px;margin-top:20px;text-align:center}footer a{color:#d9c29e}noscript{display:block;padding:20px;color:#ffb2a2}
+</style>
+</head>
+<body>
+<main>
+<header><h1>Xlightbox<span style="display:none"> 燈光設定</span></h1><span>你的光，自己調</span></header>
+<p class="intro">選一個顏色，讓小角落亮起來。</p>
+<div class="preview" aria-hidden="true"><div class="halo" id="halo"></div><small>畫面示意，實際顏色以燈光為準</small></div>
+<section class="panel" aria-label="燈光控制">
+<div class="row"><span class="label">燈光</span><button id="power" type="button" aria-pressed="true" disabled>開啟</button></div>
+<div class="color-row"><input id="color" type="color" value="#ffaa46" aria-label="自訂燈光顏色" disabled><div><label for="color" class="label">自訂顏色</label><small id="hex">#FFAA46</small></div></div>
+<div class="swatches" aria-label="快捷顏色">
+<button type="button" data-color="#ffaa46" disabled><i class="dot" style="--swatch:#ffaa46"></i>暖黃</button>
+<button type="button" data-color="#ffffff" disabled><i class="dot" style="--swatch:#ffffff"></i>白光</button>
+<button type="button" data-color="#ff6699" disabled><i class="dot" style="--swatch:#ff6699"></i>玫瑰</button>
+<button type="button" data-color="#55aaff" disabled><i class="dot" style="--swatch:#55aaff"></i>晴藍</button>
+</div>
+<div class="row"><label for="brightness" class="label">亮度</label><output id="level" for="brightness">40%</output></div>
+<input id="brightness" type="range" min="0" max="100" step="1" value="40" disabled>
+</section>
+<div class="actions"><button id="defaults" type="button" disabled>恢復暖黃光</button><button id="save" type="button" class="primary" disabled>立即儲存</button></div>
+<p class="status" id="status" role="status" aria-live="polite">正在連接燈箱…</p>
+<noscript>請使用支援 JavaScript 的瀏覽器開啟 http://192.168.4.1/。</noscript>
+<footer>連上 Xlightbox 即可設定，無需網際網路。<br>手動開啟：<a href="http://192.168.4.1/">http://192.168.4.1/</a></footer>
+</main>
+<script>
+(function () {
+  'use strict';
+  var color = document.getElementById('color'), brightness = document.getElementById('brightness');
+  var power = document.getElementById('power'), status = document.getElementById('status');
+  var controls = document.querySelectorAll('button,input');
+  var on = true, ready = false, busy = false, pending = null, timer = null, revision = 0;
+  function message(text, error) { status.textContent = text; status.dataset.error = error ? 'true' : 'false'; }
+  function draw() {
+    document.documentElement.style.setProperty('--light', color.value);
+    document.getElementById('hex').textContent = color.value.toUpperCase();
+    document.getElementById('level').textContent = brightness.value + '%';
+    document.getElementById('halo').style.opacity = on ? (Number(brightness.value) / 100) : 0.06;
+    power.setAttribute('aria-pressed', String(on)); power.textContent = on ? '開啟' : '關閉';
+  }
+  function report(s) {
+    if (!s.storageOk) message('燈光已套用，但儲存失敗。請重新供電後再試。', true);
+    else message(s.saved ? '已儲存，下次開機會恢復這個設定。' : '燈光已套用，約 1 秒後自動儲存…');
+  }
+  // XHR also works in older captive-portal mini browsers. Only one request at a time.
+  function request(method, path, body, done) {
+    var xhr = new XMLHttpRequest(); xhr.open(method, path); xhr.timeout = 4000;
+    if (body !== null) xhr.setRequestHeader('Content-Type', 'application/x-www-form-urlencoded');
+    xhr.onload = function () {
+      try {
+        var data = JSON.parse(xhr.responseText);
+        if (xhr.status !== 200) { done(new Error('HTTP ' + xhr.status), data); return; }
+        done(null, data);
+      } catch (e) { done(e); }
+    };
+    xhr.onerror = xhr.ontimeout = function () { done(new Error('network')); };
+    xhr.send(body);
+  }
+  function pump() {
+    clearTimeout(timer); timer = null;
+    if (busy || !pending) return;
+    var job = pending; pending = null; busy = true;
+    request('POST', '/api/light', job.body, function (err, data) {
+      busy = false;
+      if (err) {
+        if (data && data.storageOk === false) {
+          if (job.revision === revision) report(data);
+        } else {
+          if (!pending) pending = job;
+          message('連線中斷，尚未確認儲存。請保持連上 Xlightbox，正在重試…', true);
+          timer = setTimeout(pump, 1500); return;
+        }
+      } else if (job.revision === revision) report(data);
+      if (pending) { clearTimeout(timer); timer = setTimeout(pump, 80); }
+    });
+  }
+  function change(save) {
+    if (!ready) return;
+    revision++; draw();
+    // Preserve a requested immediate save when a newer slider value replaces its queued job.
+    var saveNow = save || (pending && pending.save);
+    pending = {revision:revision, save:saveNow, body:'color=' + encodeURIComponent(color.value) +
+      '&brightness=' + brightness.value + '&on=' + (on ? '1' : '0') + '&save=' + (saveNow ? '1' : '0')};
+    message(saveNow ? '正在儲存…' : '正在套用燈光…');
+    if (saveNow || timer === null) {
+      clearTimeout(timer); timer = setTimeout(pump, saveNow ? 0 : 80);
+    }
+  }
+  color.addEventListener('input', function () { change(false); });
+  color.addEventListener('change', function () { change(false); });
+  brightness.addEventListener('input', function () { change(false); });
+  power.addEventListener('click', function () { on = !on; change(false); });
+  document.querySelectorAll('[data-color]').forEach(function (button) {
+    button.addEventListener('click', function () { color.value = button.dataset.color; on = true; change(false); });
+  });
+  document.getElementById('save').addEventListener('click', function () { change(true); });
+  document.getElementById('defaults').addEventListener('click', function () {
+    color.value = '#ffaa46'; brightness.value = '40'; on = true; change(true);
+  });
+  function sync() {
+    if (busy || pending) return;
+    busy = true; var fetchedRevision = revision;
+    request('GET', '/api/state', null, function (err, data) {
+      busy = false;
+      if (err) message('無法連接燈箱。請確認已連上 Xlightbox，正在重試…', true);
+      else if (fetchedRevision === revision && !pending) {
+        color.value = data.color; brightness.value = data.brightness; on = data.on;
+        ready = true; controls.forEach(function (c) { c.disabled = false; }); draw(); report(data);
+      }
+      if (pending) pump();
+    });
+  }
+  draw(); sync(); setInterval(sync, 1800);
+}());
+</script>
+</body>
+</html>
