@@ -5,7 +5,7 @@ ESP32-C3 SuperMini + 8 顆 WS2812 RGB 燈環。USB 5V 供電，開機先恢復�
 ## 已設定的功能
 
 - 8 顆同色或各自不同色；首次開機暖黃 `#FFAA46`，亮度 40%。
-- WPA2 密碼式 AP，SSID `Xlightbox`；公開範例密碼為 `ChangeMe123`，可用本機 `include/secrets.h` 設定自己的密碼。
+- WPA2 密碼式 AP，SSID `Xlightbox`；公開範例密碼為 `12345678`，可用本機 `include/secrets.h` 設定自己的密碼。
 - 固定入口 **http://192.168.4.1/**，萬用 DNS 與常見 Android／Apple／Windows HTTP 探測導向。
 - 繁體中文手機頁面：選色、快捷色、亮度、開關、恢復暖黃、立即儲存，全程不依賴外網。
 - 調整後約 1 秒自動寫入 NVS，單一版本化 blob 保存 8 顆配色／亮度／開關／效果；相同值不重複寫入，舊設定可自動遷移。

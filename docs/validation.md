@@ -51,7 +51,7 @@
 
 ## 2026-11-30 公開原始碼驗證
 
-Wi-Fi 私人密碼移至不提交的 `include/secrets.h`，公開版提供 `ChangeMe123` 範例值。以 Git 暫存區匯出不含私人設定與產生檔的全新副本，執行 `pio run` 已通過；Flash 789,184 bytes、RAM 39,780 bytes。此步驟僅編譯，沒有重新燒錄已驗收的實板。
+Wi-Fi 私人密碼移至不提交的 `include/secrets.h`，公開版提供範例值（現行公開範例密碼已改為 `12345678`）。當時以 Git 暫存區匯出不含私人設定與產生檔的全新副本，執行 `pio run` 已通過；Flash 789,184 bytes、RAM 39,780 bytes。此步驟僅編譯，沒有重新燒錄已驗收的實板。
 
 已檢查暫存檔案與重新產生的原始碼 ZIP 不含本機 Wi-Fi 密碼；Git 排除虛擬環境、建置產物、韌體 ZIP、測試輸出與產生的網頁 header。`git diff --cached --check` 通過。
 

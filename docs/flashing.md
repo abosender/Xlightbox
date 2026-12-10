@@ -1,6 +1,6 @@
 # Xlightbox 燒錄說明
 
-適用：ESP32-C3 SuperMini，4MB Flash，原生 USB。SSID 是 `Xlightbox`；未建立本機設定時，公開範例密碼為 `ChangeMe123`。
+適用：ESP32-C3 SuperMini，4MB Flash，原生 USB。SSID 是 `Xlightbox`；未建立本機設定時，公開範例密碼為 `12345678`。
 
 編譯前，複製 `include/secrets.example.h` 為 `include/secrets.h`，將 `XLIGHTBOX_AP_PASSWORD` 設為自己的 8～63 碼 ASCII 密碼。`secrets.h` 已排除於 Git 與原始碼套件；本機密碼不會隨公開原始碼上傳。修改密碼需重新編譯／燒錄才會套用至裝置。
 

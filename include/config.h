@@ -5,7 +5,7 @@
 #include "secrets.h"
 #endif
 #ifndef XLIGHTBOX_AP_PASSWORD
-#define XLIGHTBOX_AP_PASSWORD "ChangeMe123"
+#define XLIGHTBOX_AP_PASSWORD "12345678"
 #endif
 
 namespace config {
