@@ -108,6 +108,40 @@ $env:PLATFORMIO_BUILD_DIR = Join-Path (Get-Location) '.pio\api-build'
 
 燒錄後，讓測試電腦連上 Xlightbox，再執行 `python tests/device_api_v1.py`。此測試會暫時改變燈光並寫入 Flash，最後嘗試還原原本完整設定；遇到尚未保存的預覽或儲存異常會先停止。仍需目視確認 0～7 顆的位置、不同顏色及呼吸節奏，並在保存後斷電五秒驗證復原。
 
+## 2026-12-11 BLE／Wi-Fi 共存（韌體 2.1.0）
+
+先前已把密碼更新版 2.0.0 燒入 COM10，四個映像校驗通過；USB 查詢確認 AP 初始化及儲存正常。此結果不涵蓋本次新增 BLE。
+
+2.1.0 主機驗證：
+
+- ESP32-C3 編譯成功，使用 `.pio/ble-build`；固定框架已啟用 Wi-Fi／BLE software coexistence，程式另設編譯檢查。
+- 共用燈光模型原生測試通過：47 組無效請求拒絕、呼吸與輸出限制、1,000 組保存編解碼、336 組單 bit 損壞檢查。
+- BLE 原生測試通過：MTU 23／185／247／517 對應封包尺寸、2048-byte 邊界、版本／flags／ID／順序／重複／交錯／逾時／溢位拒絕、組包重設及 JSON operation 驗證。
+- 舊網頁 10 個 Playwright 情境通過。API state/info 組裝由 HTTP／BLE 共用，HTTP 更新路徑不變。
+- OpenAPI 與文件 JSON 範例、Python 語法及 Android Manifest XML 驗證通過。
+
+重現：設定 `$env:PLATFORMIO_BUILD_DIR = Join-Path (Get-Location) '.pio\ble-build'` 後執行 `pio run -e xlightbox`、`python scripts/test_native.py`、`python tests/test_ui.py`。原生測試依賴同上節。
+
+**新版尚未燒錄。Android Kotlin 範例未編譯／未真機執行；本環境沒有 Android SDK／Java。** 原生測試驗證 framing 與參數模型，不能取代 NimBLE 真實連線回呼、配對／加密或 RF 共存驗收。
+
+燒錄後必要驗收：
+
+| 情境 | 預期 |
+|---|---|
+| USB `?` | firmwareVersion=2.1.0、apReady=true、bleReady=true |
+| 第一次 Android 連線 | 系統配對，接受後成功，拒絕／未加密不能控制 |
+| 斷線再連、斷電後再連 | bond 可重用，重新訂閱並 get，無舊 fragment 混入 |
+| MTU 23 與協商 MTU | info/get、完整八色 set 均可重組 |
+| 8 顆不同色 + breathe | 顏色正確，共用節奏，500ms／60s 邊界正常 |
+| App 斷線 | 呼吸繼續，無逐幀 Flash 寫入 |
+| BLE 改、Wi-Fi GET；Wi-Fi 改、BLE get | 兩側讀回同一狀態及 revision |
+| Wi-Fi 與 BLE 交替快速操作 | 最後套用者生效，無部分更新／重啟／卡死 |
+| Wi-Fi 登入頁與 BLE 同時使用 | AP 不關閉、登入頁仍可用；記錄延遲及距離 |
+| 保存 now 後斷電 5 秒 | 配色／亮度／開關／呼吸參數恢復 |
+| none 預覽後斷電 | 恢復上次保存值；測試時避免其他控制者啟用保存 |
+| 中途斷線／缺片／亂序／超長 | 未完成 request 不套用；重連可正常 get |
+| 長時間雙無線壓力 | 至少 30 分鐘，記錄 freeHeap、重啟、延遲、失敗率及供電溫升 |
+
 ## 完整手動驗收表
 
 已確認的項目與證據見上節；本表仍保留所有重測步驟，未列於上節者尚未完成實板驗證。

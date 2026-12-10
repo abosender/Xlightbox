@@ -1,6 +1,6 @@
 # Xlightbox 迷你燈箱
 
-ESP32-C3 SuperMini + 8 顆 WS2812 RGB 燈環。USB 5V 供電，開機先恢復最後一次儲存的燈光，再建立 `Xlightbox` Wi-Fi AP，讓手機透過 Captive Portal 設定。
+ESP32-C3 SuperMini + 8 顆 WS2812 RGB 燈環。USB 5V 供電，開機先恢復最後一次儲存的燈光，再建立 `Xlightbox` Wi-Fi AP 與 BLE 服務，讓手機透過 Captive Portal 或 Android App 設定。
 
 ## 已設定的功能
 
@@ -10,6 +10,7 @@ ESP32-C3 SuperMini + 8 顆 WS2812 RGB 燈環。USB 5V 供電，開機先恢復�
 - 繁體中文手機頁面：選色、快捷色、亮度、開關、恢復暖黃、立即儲存，全程不依賴外網。
 - 調整後約 1 秒自動寫入 NVS，單一版本化 blob 保存 8 顆配色／亮度／開關／效果；相同值不重複寫入，舊設定可自動遷移。
 - JSON API 支援 Android／程式控制整圈、指定 LED、同步呼吸，以及暫存預覽／立即保存。呼吸週期可設 0.5～60 秒，由裝置執行。
+- 韌體 2.1.0 新增加密 BLE GATT，與 Wi-Fi 同時啟用並共用設定；1 台 BLE central，系統配對與 bonding。
 - 燈光關閉狀態也記住；開機後長按 BOOT 三秒可恢復暖黃預設。
 
 「一開機」指韌體開始執行後儘早點燈，仍有晶片啟動時間；燈光不等待 Wi-Fi 或手機連線。剛調整就斷電、尚未儲存的變更不會保留；以頁面的「已儲存」為準。[Espressif Preferences](https://docs.espressif.com/projects/arduino-esp32/en/latest/api/preferences.html)提供掉電後保留設定的 NVS 功能。
@@ -29,12 +30,14 @@ ESP32-C3 SuperMini + 8 顆 WS2812 RGB 燈環。USB 5V 供電，開機先恢復�
 | `include/config.h` | Wi-Fi 範例設定、GPIO4、8 顆燈、亮度上限 |
 | `include/secrets.example.h` | 本機 Wi-Fi 密碼設定範本；`secrets.h` 不提交 Git |
 | `src/main.cpp` | LED、NVS、AP、DNS、HTTP API、BOOT 恢復 |
+| `src/ble_transport.cpp`、`include/ble_*.h` | BLE 加密服務、分段傳輸、指令驗證 |
 | `include/light_model.h`、`light_api.h` | 配色／呼吸／NVS 格式及 JSON 驗證邏輯 |
 | `web/index.html` | 全離線設定頁；建置時自動嵌入韌體 |
 | `hardware/wiring.svg` | 可放大／列印的接線圖 |
 | `hardware/bom.csv`、`netlist.csv` | 採購材料與逐網連接表 |
 | `docs/api.md` | API 與運作設計 |
 | `docs/openapi.yaml` | 可匯入工具的 OpenAPI 3.0 規格 |
+| `docs/ble-api.md`、`docs/android-ble.md` | BLE 協定與 Android 配對／呼叫方式 |
 | `docs/android.md`、`examples/android/` | Android 連線、權限、Kotlin 呼叫範例（非完整 APK） |
 | `tests/test_ui.py` | 模擬 API 的瀏覽器操作測試 |
 | `tests/device_smoke.py` | 連上實板後的 HTTP／DNS／儲存測試 |
@@ -60,6 +63,8 @@ ESP32-C3 SuperMini + 8 顆 WS2812 RGB 燈環。USB 5V 供電，開機先恢復�
 ```
 
 將上述 JSON POST 至 `http://192.168.4.1/api/v1/state`。詳細錯誤格式、保存政策及範例見 [API 文件](docs/api.md)。舊網頁可繼續使用，但操作它會切回整圈同色恆亮，畫面會顯示提示。
+
+BLE 使用相同欄位，包成 `{"op":"set","state":{...}}`，再依 [BLE API](docs/ble-api.md)分段傳送。[Android BLE client](examples/android/XlightboxBleClient.kt)提供相同的 info/state/update/save 方法。BLE 不需手機連裝置 Wi-Fi；兩種方式最後實際套用的更新生效。雙無線共存效能及 Android 配對仍待實機驗收。
 
 ## 驗證狀態
 

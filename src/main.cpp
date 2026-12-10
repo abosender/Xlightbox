@@ -8,6 +8,8 @@
 #include "config.h"
 #include "web_page.h"
 #include "light_api.h"
+#include "ble_api.h"
+#include "ble_transport.h"
 
 namespace {
 using LightState = light::State;
@@ -134,8 +136,7 @@ void apiError(int code, const char *name, const char *message, bool applied = fa
   document["applied"] = applied;
   sendJson(document, code);
 }
-void apiState(int code = 200) {
-  DynamicJsonDocument document(3072);
+void fillState(JsonObject document, int code = 200) {
   document["apiVersion"] = 1; document["revision"] = revision;
   document["on"] = state.on; document["brightness"] = state.brightness;
   document["ledCount"] = light::kCount;
@@ -159,11 +160,9 @@ void apiState(int code = 200) {
     error["code"] = "storage_failed";
     error["message"] = "Light applied but Flash save failed";
   }
-  sendJson(document, code);
 }
-void apiInfo() {
-  StaticJsonDocument<768> document;
-  document["apiVersion"] = 1; document["firmwareVersion"] = "2.0.0";
+void fillInfo(JsonObject document) {
+  document["apiVersion"] = 1; document["firmwareVersion"] = "2.1.0";
   document["device"] = "Xlightbox"; document["deviceId"] = WiFi.softAPmacAddress();
   document["ledCount"] = light::kCount; document["maxOutput"] = config::kMaxOutput;
   document["maxRequestBytes"] = 2048; document["autoSaveMs"] = config::kAutoSaveMs;
@@ -171,7 +170,57 @@ void apiInfo() {
   JsonObject breathing = document.createNestedObject("breathe");
   breathing["minPeriodMs"] = light::kMinPeriod; breathing["maxPeriodMs"] = light::kMaxPeriod;
   breathing["synchronized"] = true;
+  JsonArray transports = document.createNestedArray("transports");
+  transports.add("wifi"); transports.add("ble");
+  JsonObject ble = document.createNestedObject("ble");
+  ble["protocolVersion"] = 1; ble["serviceUuid"] = lightble::kService;
+  ble["maxMessageBytes"] = lightble::kMaxMessage; ble["maxFrameBytes"] = lightble::kMaxFrame;
+  ble["encrypted"] = true; ble["maxConnections"] = 1; ble["ready"] = lightble::ready();
+}
+void apiState(int code = 200) {
+  DynamicJsonDocument document(3072);
+  fillState(document.to<JsonObject>(), code);
+  sendJson(document, code);
+}
+void apiInfo() {
+  DynamicJsonDocument document(1536);
+  fillInfo(document.to<JsonObject>());
   sendJson(document);
+}
+void processBle() {
+  const lightble::Assembly* request = lightble::poll();
+  if (!request) return;
+  DynamicJsonDocument input(4096), output(4096);
+  JsonObject body = output.createNestedObject("body");
+  int status = 200;
+  const char* error = light::parseBody(request->data.data(), request->size, input);
+  const char* errorCode = "invalid_json";
+  lightble::Operation op;
+  if (!error) { errorCode = "invalid_argument"; error = lightble::operation(input.as<JsonVariantConst>(), op); }
+  if (!error) {
+    if (op == lightble::Operation::Info) fillInfo(body);
+    else if (op == lightble::Operation::Get) fillState(body);
+    else if (op == lightble::Operation::Save) {
+      autoSaveEnabled = true; status = saveState() ? 200 : 503; fillState(body, status);
+    } else {
+      LightState next;
+      light::SavePolicy policy;
+      error = light::parseUpdate(input["state"].as<JsonVariantConst>(), state, next, policy);
+      if (!error) {
+        applyState(next, policy);
+        if (policy == light::SavePolicy::Now && !saveState()) status = 503;
+        fillState(body, status);
+      }
+    }
+  }
+  if (error) {
+    status = 400;
+    JsonObject detail = body.createNestedObject("error");
+    detail["code"] = errorCode; detail["message"] = error; body["applied"] = false;
+  }
+  output["status"] = status;
+  String serialized; serializeJson(output, serialized);
+  lightble::respond(serialized.c_str(), serialized.length());
 }
 bool readApiBody(JsonDocument &document, bool optional = false) {
   const String body = server.arg("plain");
@@ -323,6 +372,9 @@ void checkSerialStatus() {
            apConfig.ap.beacon_interval, int(powerResult), int(txPower),
            apAddress.c_str(), apMac.c_str());
   Serial.println(response);
+  Serial.printf("{\"firmwareVersion\":\"2.1.0\",\"bleReady\":%s,\"bleConnected\":%s,\"bleEncrypted\":%s}\n",
+                lightble::ready() ? "true" : "false", lightble::connected() ? "true" : "false",
+                lightble::encrypted() ? "true" : "false");
 }
 } // namespace
 
@@ -351,9 +403,11 @@ void setup() {
   configureRoutes();
   WiFi.persistent(false);
   startNetwork();
+  if (!lightble::begin()) Serial.println("BLE initialization failed; Wi-Fi remains available");
 }
 void loop() {
   animateLight();
+  processBle();
   if (networkReady) { dns.processNextRequest(); server.handleClient(); }
   else if (uint32_t(millis() - lastNetworkAttempt) >= 5000) startNetwork();
   checkResetButton();

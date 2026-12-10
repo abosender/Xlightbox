@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: Xlightbox Local Control API
-  version: 1.0.0
+  version: 1.1.0
   description: >-
     Firmware 2.0.0+. Join the password-protected Xlightbox Wi-Fi first.
     HTTP only; no separate API token. All connected clients can control the lights.
@@ -170,7 +170,7 @@ components:
       required: [apiVersion, firmwareVersion, device, deviceId, ledCount, maxOutput, maxRequestBytes, autoSaveMs, effects, breathe]
       properties:
         apiVersion: {type: integer, enum: [1]}
-        firmwareVersion: {type: string, example: 2.0.0}
+        firmwareVersion: {type: string, example: 2.1.0}
         device: {type: string, enum: [Xlightbox]}
         deviceId: {type: string, description: AP MAC address identifying this device.}
         ledCount: {type: integer, enum: [8]}
@@ -178,6 +178,17 @@ components:
         maxRequestBytes: {type: integer, enum: [2048]}
         autoSaveMs: {type: integer, example: 1000}
         effects: {type: array, items: {type: string, enum: [static, breathe]}}
+        transports: {type: array, items: {type: string, enum: [wifi, ble]}, description: 'Added in firmware 2.1.0; BLE uses the same light fields over GATT.'}
+        ble:
+          type: object
+          properties:
+            protocolVersion: {type: integer, enum: [1]}
+            serviceUuid: {type: string, example: '67d4c100-8c7a-4b75-9f55-23d61482a001'}
+            maxMessageBytes: {type: integer, enum: [2048]}
+            maxFrameBytes: {type: integer, enum: [244]}
+            encrypted: {type: boolean, enum: [true], description: 'Encryption is required for BLE control, not a live connection status.'}
+            maxConnections: {type: integer, enum: [1]}
+            ready: {type: boolean, description: 'Initial BLE advertising started successfully.'}
         breathe:
           type: object
           required: [minPeriodMs, maxPeriodMs, synchronized]

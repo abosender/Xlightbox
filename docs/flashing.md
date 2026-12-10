@@ -21,7 +21,7 @@ pio device monitor --port COM5 --baud 115200
 
 若使用本機 `.venv` 安裝 PlatformIO，可用 `.\.venv\Scripts\pio.exe` 代替 `pio`；公開儲存庫不包含虛擬環境。`COM5` 是範例，請改成實際埠號。只看到 COM1 不代表有偵測到 ESP32；可比較插拔前後的清單。
 
-固定依賴為 PlatformIO Espressif32 6.9.0（Arduino-ESP32 2.0.17）、Adafruit NeoPixel 1.12.3 與 ArduinoJson 6.21.5。板型使用 ESP32-C3-DevKitM-1 的 4MB 編譯設定，已設定 SuperMini 原生 USB CDC 與 DIO/40MHz；不是把 DevKitM 的接腳排列當作 SuperMini 接腳排列。
+固定依賴為 PlatformIO Espressif32 6.9.0（Arduino-ESP32 2.0.17）、Adafruit NeoPixel 1.12.3、ArduinoJson 6.21.5 與 NimBLE-Arduino 2.3.6。板型使用 ESP32-C3-DevKitM-1 的 4MB 編譯設定，已設定 SuperMini 原生 USB CDC 與 DIO/40MHz；不是把 DevKitM 的接腳排列當作 SuperMini 接腳排列。
 
 網頁由 `web/index.html` 在建置時嵌入 `include/web_page.h`；**不需要上傳檔案系統**。修改網頁後重新 Build/Upload 即可。不要直接修改自動產生的 header。
 
@@ -59,6 +59,8 @@ USB 序列埠保持連線時，可在 115200 baud 傳送 `?` 查詢唯讀 JSON �
 ## 初次使用
 
 新版 JSON API 需韌體 2.0.0 起，燒錄後以 `GET /api/v1/info` 確認版本。既有單色設定會自動遷移；新配色與呼吸參數使用新 NVS key，詳細升降版行為見 [API 文件](api.md#nvs-與升級)。
+
+BLE／Wi-Fi 同時控制需 2.1.0 起，保留原分割區與 state_v2。先前燒入的 2.0.0 不含 BLE；需更新後依 [BLE API](ble-api.md)配對。USB `?` 第三行可查版本及 BLE 初始化／連線／加密狀態。新版本尚待實機雙無線驗收。
 
 接回燈環與 5V 電源後，燈環預設暖黃 `#FFAA46`、亮度 40%。手機連上有密碼的 `Xlightbox`，開啟彈出的設定頁；未彈出時在瀏覽器輸入 **http://192.168.4.1/**（明確使用 HTTP）。
 

@@ -2,6 +2,8 @@
 
 本專案提供可整合到現有 Android App 的 Kotlin API 呼叫與 Wi-Fi 連線範例，**不是完整 APK 專案**。API 見 [api.md](api.md)，機器規格見 [OpenAPI](openapi.yaml)。
 
+韌體 2.1.0 起也可使用 [Android BLE client](android-ble.md)，無需連上裝置 Wi-Fi。Wi-Fi 與 BLE 同時啟用，兩種傳輸共用逐顆配色、效果及保存狀態；本頁說明 HTTP 路徑。
+
 ## 流程
 
 1. 取得必要權限，連上 `Xlightbox` Wi-Fi。
