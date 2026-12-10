@@ -4,58 +4,67 @@
 #include <Preferences.h>
 #include <WebServer.h>
 #include <WiFi.h>
+#include <esp_wifi.h>
 #include "config.h"
 #include "web_page.h"
+#include "light_api.h"
 
 namespace {
-struct LightState {
-  uint8_t r = 255, g = 170, b = 70, brightness = 40;
-  bool on = true;
-};
-LightState state;
+using LightState = light::State;
+LightState state, savedState;
+static_assert(config::kLedCount == light::kCount, "Model and hardware LED counts must match");
 Adafruit_NeoPixel pixels(config::kLedCount, config::kLedPin, NEO_GRB + NEO_KHZ800);
 Preferences preferences;
 DNSServer dns;
 WebServer server(80);
 const IPAddress apIp(192, 168, 4, 1), netmask(255, 255, 255, 0);
 bool storageReady = false, storageOk = false, networkReady = false;
-bool dirty = false, resetArmed = false, buttonDown = false;
-uint64_t savedValue = 0;
+bool dirty = false, resetArmed = false, buttonDown = false, hasSavedState = false;
+bool autoSaveEnabled = true;
+uint32_t revision = 0, effectPhaseMs = 0, effectTick = 0, lastFrame = 0;
 uint32_t changedAt = 0, lastSaveAttempt = 0, lastNetworkAttempt = 0, buttonAt = 0;
 
-// One NVS scalar = atomic state update. Top 16 bits are format magic/version.
-uint64_t encode(const LightState &s) {
-  return (uint64_t(0x5841) << 48) | (uint64_t(s.on) << 32) |
-         (uint64_t(s.brightness) << 24) | (uint64_t(s.r) << 16) |
-         (uint64_t(s.g) << 8) | s.b;
-}
-bool decode(uint64_t value, LightState &out) {
-  if ((value >> 48) != 0x5841 || ((value >> 33) & 0x7fff) != 0 ||
-      ((value >> 24) & 0xff) > 100) return false;
-  out.r = uint8_t(value >> 16); out.g = uint8_t(value >> 8); out.b = uint8_t(value);
-  out.brightness = uint8_t(value >> 24); out.on = bool((value >> 32) & 1);
-  return true;
-}
 void renderLight() {
-  const uint32_t level = state.on ? uint32_t(state.brightness) * config::kMaxOutput : 0;
-  auto scale = [level](uint8_t c) -> uint8_t {
-    return (uint32_t(c) * level + 12750) / 25500;
-  };
-  pixels.fill(pixels.Color(scale(state.r), scale(state.g), scale(state.b)));
+  for (size_t i = 0; i < light::kCount; ++i) {
+    const light::Color c = light::outputColor(state, i, config::kMaxOutput, effectPhaseMs);
+    pixels.setPixelColor(i, pixels.Color(c.r, c.g, c.b));
+  }
   pixels.show();
 }
 void markChanged() {
-  dirty = encode(state) != savedValue;
+  dirty = !hasSavedState || !light::equal(state, savedState);
   changedAt = millis();
   renderLight();
+}
+void applyState(const LightState &next, light::SavePolicy policy) {
+  autoSaveEnabled = policy != light::SavePolicy::None;
+  if (!light::equal(next, state)) {
+    if (!light::sameEffect(next, state) || (!state.on && next.on)) {
+      effectPhaseMs = 0;
+      effectTick = millis();
+    }
+    state = next;
+    ++revision;
+    markChanged();
+  }
+}
+void animateLight() {
+  const uint32_t now = millis();
+  const uint32_t elapsed = now - effectTick;
+  effectTick = now;
+  if (!state.on || state.effect != light::Effect::Breathe) return;
+  effectPhaseMs = light::advancePhase(effectPhaseMs, elapsed, state.periodMs);
+  if (uint32_t(now - lastFrame) < 20) return;
+  lastFrame = now;
+  renderLight(); // No Flash writes; no blocking animation delays.
 }
 bool saveState() {
   lastSaveAttempt = millis();
   if (!storageReady) return false;
-  const uint64_t value = encode(state);
-  if (value == savedValue) { dirty = false; storageOk = true; return true; }
-  storageOk = preferences.putULong64("state", value) == sizeof(value);
-  if (storageOk) { savedValue = value; dirty = false; }
+  if (hasSavedState && light::equal(state, savedState)) { dirty = false; storageOk = true; return true; }
+  const light::Record value = light::encode(state);
+  storageOk = preferences.putBytes("state_v2", value.data(), value.size()) == value.size();
+  if (storageOk) { savedState = state; hasSavedState = true; dirty = false; }
   return storageOk;
 }
 void noCache() {
@@ -63,13 +72,14 @@ void noCache() {
   server.sendHeader("X-Content-Type-Options", "nosniff");
 }
 void sendState(int code = 200) {
-  char response[220];
+  char response[300];
   snprintf(response, sizeof(response),
            "{\"color\":\"#%02X%02X%02X\",\"brightness\":%u,\"on\":%s,"
-           "\"saved\":%s,\"storageOk\":%s,\"maxOutput\":%u}",
-           state.r, state.g, state.b, state.brightness, state.on ? "true" : "false",
+           "\"saved\":%s,\"storageOk\":%s,\"maxOutput\":%u,\"advanced\":%s,\"savePolicy\":\"%s\"}",
+           state.colors[0].r, state.colors[0].g, state.colors[0].b, state.brightness, state.on ? "true" : "false",
            (!dirty && storageOk) ? "true" : "false", storageOk ? "true" : "false",
-           config::kMaxOutput);
+           config::kMaxOutput, (!light::uniform(state) || state.effect != light::Effect::Static) ? "true" : "false",
+           autoSaveEnabled ? "auto" : "none");
   noCache();
   server.send(code, "application/json", response);
 }
@@ -88,26 +98,16 @@ bool parseBrightness(const String &text, uint8_t &value) {
   value = result;
   return true;
 }
-int hexDigit(char c) {
-  if (c >= '0' && c <= '9') return c - '0';
-  if (c >= 'a' && c <= 'f') return c - 'a' + 10;
-  if (c >= 'A' && c <= 'F') return c - 'A' + 10;
-  return -1;
-}
 void updateLight() {
   if (!server.hasArg("color") || !server.hasArg("brightness") || !server.hasArg("on")) {
     badRequest("Required: color, brightness, on"); return;
   }
   LightState next = state;
   const String color = server.arg("color");
-  if (color.length() != 7 || color[0] != '#') { badRequest("Invalid color"); return; }
-  uint32_t rgb = 0;
-  for (int i = 1; i < 7; ++i) {
-    const int digit = hexDigit(color[i]);
-    if (digit < 0) { badRequest("Invalid color"); return; }
-    rgb = (rgb << 4) | digit;
-  }
-  next.r = rgb >> 16; next.g = rgb >> 8; next.b = rgb;
+  light::Color rgb;
+  if (color.length() != 7 || !light::parseColor(color.c_str(), rgb)) { badRequest("Invalid color"); return; }
+  next.colors.fill(rgb);
+  next.effect = light::Effect::Static; // Legacy UI explicitly takes over as solid color.
   if (!parseBrightness(server.arg("brightness"), next.brightness)) {
     badRequest("Brightness must be 0..100"); return;
   }
@@ -117,9 +117,109 @@ void updateLight() {
     badRequest("Save must be 0 or 1"); return;
   }
   next.on = on == "1";
-  if (encode(next) != encode(state)) { state = next; markChanged(); }
+  applyState(next, light::SavePolicy::Auto);
   if (save == "1" && !saveState()) { sendState(503); return; }
   sendState();
+}
+void sendJson(JsonDocument &document, int code = 200) {
+  String body;
+  serializeJson(document, body);
+  noCache();
+  server.send(code, "application/json", body);
+}
+void apiError(int code, const char *name, const char *message, bool applied = false) {
+  StaticJsonDocument<384> document;
+  JsonObject error = document.createNestedObject("error");
+  error["code"] = name; error["message"] = message;
+  document["applied"] = applied;
+  sendJson(document, code);
+}
+void apiState(int code = 200) {
+  DynamicJsonDocument document(3072);
+  document["apiVersion"] = 1; document["revision"] = revision;
+  document["on"] = state.on; document["brightness"] = state.brightness;
+  document["ledCount"] = light::kCount;
+  JsonArray palette = document.createNestedArray("pixels");
+  for (size_t i = 0; i < light::kCount; ++i) {
+    JsonObject pixel = palette.createNestedObject();
+    char color[8];
+    snprintf(color, sizeof(color), "#%02X%02X%02X", state.colors[i].r, state.colors[i].g, state.colors[i].b);
+    pixel["index"] = i; pixel["color"] = color;
+  }
+  JsonObject effect = document.createNestedObject("effect");
+  effect["type"] = state.effect == light::Effect::Breathe ? "breathe" : "static";
+  effect["periodMs"] = state.periodMs;
+  effect["minPercent"] = state.minPercent; effect["maxPercent"] = state.maxPercent;
+  document["saved"] = !dirty && storageOk; document["storageOk"] = storageOk;
+  document["savePolicy"] = autoSaveEnabled ? "auto" : "none";
+  document["maxOutput"] = config::kMaxOutput;
+  document["applied"] = true;
+  if (code == 503) {
+    JsonObject error = document.createNestedObject("error");
+    error["code"] = "storage_failed";
+    error["message"] = "Light applied but Flash save failed";
+  }
+  sendJson(document, code);
+}
+void apiInfo() {
+  StaticJsonDocument<768> document;
+  document["apiVersion"] = 1; document["firmwareVersion"] = "2.0.0";
+  document["device"] = "Xlightbox"; document["deviceId"] = WiFi.softAPmacAddress();
+  document["ledCount"] = light::kCount; document["maxOutput"] = config::kMaxOutput;
+  document["maxRequestBytes"] = 2048; document["autoSaveMs"] = config::kAutoSaveMs;
+  JsonArray effects = document.createNestedArray("effects"); effects.add("static"); effects.add("breathe");
+  JsonObject breathing = document.createNestedObject("breathe");
+  breathing["minPeriodMs"] = light::kMinPeriod; breathing["maxPeriodMs"] = light::kMaxPeriod;
+  breathing["synchronized"] = true;
+  sendJson(document);
+}
+bool readApiBody(JsonDocument &document, bool optional = false) {
+  const String body = server.arg("plain");
+  if (!server.header("Transfer-Encoding").isEmpty()) {
+    apiError(400, "invalid_argument", "Use Content-Length; chunked requests are unsupported"); return false;
+  }
+  const long length = server.header("Content-Length").toInt();
+  if (optional && length == 0 && server.args() == 0) { document.to<JsonObject>(); return true; }
+  String type = server.header("Content-Type");
+  const int semicolon = type.indexOf(';');
+  if (semicolon >= 0) type = type.substring(0, semicolon);
+  type.trim();
+  if (!type.equalsIgnoreCase("application/json")) {
+    apiError(415, "unsupported_media_type", "Use Content-Type: application/json"); return false;
+  }
+  if (body.length() > 2048) {
+    apiError(413, "payload_too_large", "JSON body exceeds 2048 bytes"); return false;
+  }
+  if (length != long(body.length()) || server.args() != 1 || !server.hasArg("plain")) {
+    apiError(400, "invalid_argument", "Send a JSON body with Content-Length and no query parameters"); return false;
+  }
+  const char *error = light::parseBody(body.c_str(), body.length(), document);
+  if (error) { apiError(400, "invalid_json", error); return false; }
+  return true;
+}
+void apiUpdate() {
+  DynamicJsonDocument document(3072);
+  if (!readApiBody(document)) return;
+  LightState next;
+  light::SavePolicy policy;
+  const char *error = light::parseUpdate(document.as<JsonVariantConst>(), state, next, policy);
+  if (error) { apiError(400, "invalid_argument", error); return; }
+  applyState(next, policy);
+  if (policy == light::SavePolicy::Now && !saveState()) { apiState(503); return; }
+  apiState();
+}
+void apiSave() {
+  DynamicJsonDocument document(3072);
+  if (!readApiBody(document, true)) return;
+  if (!document.is<JsonObject>() || document.size() != 0) {
+    apiError(400, "invalid_argument", "Save accepts only an empty object or empty body"); return;
+  }
+  autoSaveEnabled = true;
+  apiState(saveState() ? 200 : 503);
+}
+void wrongMethod(const char *allowed) {
+  server.sendHeader("Allow", allowed);
+  apiError(405, "method_not_allowed", "HTTP method is not supported on this resource");
 }
 void portalRedirect() {
   noCache();
@@ -127,12 +227,25 @@ void portalRedirect() {
   server.send(302, "text/plain", "Open http://192.168.4.1/");
 }
 void configureRoutes() {
+  const char *headers[] = {"Content-Type", "Content-Length", "Transfer-Encoding"};
+  server.collectHeaders(headers, 3);
   server.on("/", HTTP_GET, []() {
     noCache();
     server.send_P(200, "text/html; charset=utf-8", kIndexHtml);
   });
   server.on("/api/state", HTTP_GET, []() { sendState(); });
   server.on("/api/light", HTTP_POST, updateLight);
+  server.on("/api/v1/info", HTTP_ANY, []() {
+    if (server.method() == HTTP_GET) apiInfo(); else wrongMethod("GET");
+  });
+  server.on("/api/v1/state", HTTP_ANY, []() {
+    if (server.method() == HTTP_GET) apiState();
+    else if (server.method() == HTTP_POST) apiUpdate();
+    else wrongMethod("GET, POST");
+  });
+  server.on("/api/v1/save", HTTP_ANY, []() {
+    if (server.method() == HTTP_POST) apiSave(); else wrongMethod("POST");
+  });
   server.on("/favicon.ico", HTTP_GET, []() { server.send(204); });
   // Return a redirect, NOT the OS's internet-success response.
   const char *probes[] = {"/generate_204", "/gen_204", "/hotspot-detect.html",
@@ -140,7 +253,9 @@ void configureRoutes() {
       "/ncsi.txt", "/redirect", "/canonical.html"};
   for (const char *path : probes) server.on(path, HTTP_GET, portalRedirect);
   server.onNotFound([]() {
-    if (server.uri().startsWith("/api/")) {
+    if (server.uri().startsWith("/api/v1/")) {
+      apiError(404, "not_found", "API resource not found");
+    } else if (server.uri().startsWith("/api/")) {
       noCache(); server.send(404, "application/json", "{\"error\":\"Not found or wrong method\"}");
     } else { portalRedirect(); }
   });
@@ -153,6 +268,10 @@ void startNetwork() {
   if (!WiFi.softAPConfig(apIp, apIp, netmask) ||
       !WiFi.softAP(config::kSsid, config::kPassword, 6, false, 4)) {
     Serial.println("AP start failed; retrying in 5 seconds"); return;
+  }
+  const esp_err_t powerResult = esp_wifi_set_max_tx_power(config::kWifiTxPowerQuarterDbm);
+  if (powerResult != ESP_OK) {
+    Serial.printf("Wi-Fi TX power configuration failed: %d\n", int(powerResult));
   }
   dns.setTTL(60);
   dns.setErrorReplyCode(DNSReplyCode::NoError);
@@ -169,8 +288,8 @@ void checkResetButton() {
   if (!resetArmed) return;
   if (!buttonDown) { buttonAt = millis(); buttonDown = true; }
   if (uint32_t(millis() - buttonAt) >= config::kResetHoldMs) {
-    state = LightState{};
-    markChanged(); saveState();
+    applyState(LightState{}, light::SavePolicy::Now);
+    saveState();
     resetArmed = false;
     Serial.println("Light restored to warm default");
   }
@@ -184,9 +303,25 @@ void checkSerialStatus() {
            "\"clients\":%u,\"color\":\"#%02X%02X%02X\",\"brightness\":%u,"
            "\"on\":%s,\"saved\":%s,\"storageOk\":%s,\"freeHeap\":%u}",
            static_cast<unsigned long>(millis()), networkReady ? "true" : "false",
-           WiFi.softAPgetStationNum(), state.r, state.g, state.b, state.brightness,
+           WiFi.softAPgetStationNum(), state.colors[0].r, state.colors[0].g, state.colors[0].b, state.brightness,
            state.on ? "true" : "false", (!dirty && storageOk) ? "true" : "false",
            storageOk ? "true" : "false", ESP.getFreeHeap());
+  Serial.println(response);
+  wifi_config_t apConfig = {};
+  const esp_err_t configResult = esp_wifi_get_config(WIFI_IF_AP, &apConfig);
+  int8_t txPower = 0;
+  const esp_err_t powerResult = esp_wifi_get_max_tx_power(&txPower);
+  const String apName = WiFi.softAPSSID();
+  const String apAddress = WiFi.softAPIP().toString();
+  const String apMac = WiFi.softAPmacAddress();
+  snprintf(response, sizeof(response),
+           "{\"wifiMode\":%d,\"apConfigResult\":%d,\"ssidMatches\":%s,"
+           "\"channel\":%u,\"hidden\":%u,\"authMode\":%u,\"beaconMs\":%u,"
+           "\"txPowerResult\":%d,\"txPowerQuarterDbm\":%d,\"ip\":\"%s\",\"apMac\":\"%s\"}",
+           int(WiFi.getMode()), int(configResult), apName == config::kSsid ? "true" : "false",
+           apConfig.ap.channel, apConfig.ap.ssid_hidden, apConfig.ap.authmode,
+           apConfig.ap.beacon_interval, int(powerResult), int(txPower),
+           apAddress.c_str(), apMac.c_str());
   Serial.println(response);
 }
 } // namespace
@@ -200,21 +335,31 @@ void setup() {
   storageReady = preferences.begin("xlightbox", false);
   storageOk = storageReady;
   if (storageReady) {
-    const uint64_t stored = preferences.getULong64("state", 0);
-    if (decode(stored, state)) savedValue = stored;
+    if (preferences.isKey("state_v2")) {
+      light::Record stored{};
+      if (preferences.getBytesLength("state_v2") == stored.size() &&
+          preferences.getBytes("state_v2", stored.data(), stored.size()) == stored.size() &&
+          light::decode(stored, state)) {
+        savedState = state; hasSavedState = true;
+      }
+    } else {
+      light::decodeLegacy(preferences.getULong64("state", 0), state);
+    }
   }
+  effectTick = millis();
   markChanged(); // Restore the LEDs BEFORE starting Wi-Fi.
   configureRoutes();
   WiFi.persistent(false);
   startNetwork();
 }
 void loop() {
+  animateLight();
   if (networkReady) { dns.processNextRequest(); server.handleClient(); }
   else if (uint32_t(millis() - lastNetworkAttempt) >= 5000) startNetwork();
   checkResetButton();
   checkSerialStatus();
   const uint32_t now = millis();
-  if (dirty && uint32_t(now - changedAt) >= config::kAutoSaveMs &&
+  if (dirty && autoSaveEnabled && uint32_t(now - changedAt) >= config::kAutoSaveMs &&
       uint32_t(now - lastSaveAttempt) >= config::kAutoSaveMs) saveState();
   delay(2);
 }

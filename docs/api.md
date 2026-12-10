@@ -1,47 +1,150 @@
-# 韌體運作與 API
+# Android／程式控制 API v1
 
-開機順序：初始化 GPIO4／燈環 → 讀取 NVS → 顯示燈光 → 啟動有密碼 SoftAP → DNS／HTTP。網路初始化失敗每 5 秒重試，燈光仍維持目前顏色。
+韌體 **2.0.0 起**提供 JSON API，基底網址為 **`http://192.168.4.1`**。App 先連上有密碼的 `Xlightbox` Wi-Fi，直接呼叫 API，不需要透過 Captive Portal 登入。舊韌體只有 `/api/state`、`/api/light`，使用新版 API 前需重新燒錄。
 
-頁面以單一在途 XHR 請求、80ms 合併快速操作、最新值佇列避免舊回應覆蓋新滑桿值；連線失敗保留最後操作並重試。閒置時約 1.8 秒讀回裝置狀態。所有 JS/CSS/HTML 放在韌體 Flash，不需要 CDN、LittleFS 或網際網路。
+機器可讀規格：[OpenAPI 3.0](openapi.yaml)。Android 整合：[連線、權限與 Kotlin 範例](android.md)。
 
-## GET /api/state
+## 端點
+
+| Method | 路徑 | 用途 |
+|---|---|---|
+| GET | `/api/v1/info` | 版本、裝置 ID、LED 數量、效果與限制 |
+| GET | `/api/v1/state` | 完整配色、效果、亮度、開關、儲存狀態 |
+| POST | `/api/v1/state` | 一次更新指定欄位，未指定者保持不變 |
+| POST | `/api/v1/save` | 立即保存目前完整設定 |
+
+POST 使用 `Content-Type: application/json` 與 `Content-Length`，最多 2048 bytes。不使用 query parameters 或 chunked body；Kotlin 範例已設定固定長度傳輸。回應一律 JSON 並禁止快取。Wi-Fi 密碼是存取邊界，沒有額外 API token；最多 4 個 Wi-Fi 用戶端，最後被裝置接受的更新生效。
+
+## 整圈同色、恆亮
+
+`POST /api/v1/state`：
 
 ```json
-{"color":"#FFAA46","brightness":40,"on":true,"saved":true,"storageOk":true,"maxOutput":128}
+{"color":"#FFAA46","brightness":40,"on":true,"effect":{"type":"static"},"save":"now"}
 ```
 
-`brightness` 為 0–100。`maxOutput` 是 PWM 上限（0–255）；實際每色輸出約為 `RGB × brightness/100 × maxOutput/255`。`on=false` 輸出零，仍保留顏色及亮度。`saved` 代表目前 RAM 設定與成功保存的 NVS 值相同，`storageOk` 反映初始化／最近寫入結果。
+`color` 設定全部 8 顆。`brightness` 為 0～100 整數，`on` 為 JSON boolean。只改 `color` 不會停止原本的呼吸，切換恆亮須傳 `effect.type=static`。
 
-## POST /api/light
+## 每顆不同顏色
 
-Content-Type：`application/x-www-form-urlencoded`。必要欄位為 `color`、`brightness`、`on`，選填 `save`。
+LED 編號 `0～7`，由燈環 DIN 接收資料的第一顆開始，順序依實際佈線；不保證順時針或頂端是第 0 顆。可先整圈設黑，再單獨點亮 index 0 確認位置。
 
-```text
-color=%23FFAA46&brightness=40&on=1&save=1
+```json
+{
+  "pixels": [
+    {"index":0,"color":"#FF0000"},
+    {"index":1,"color":"#FF8000"},
+    {"index":2,"color":"#FFFF00"},
+    {"index":3,"color":"#00FF00"},
+    {"index":4,"color":"#00FFFF"},
+    {"index":5,"color":"#0000FF"},
+    {"index":6,"color":"#8000FF"},
+    {"index":7,"color":"#FF0080"}
+  ],
+  "brightness":50,
+  "on":true,
+  "effect":{"type":"static"},
+  "save":"now"
+}
 ```
 
-`color` 僅接受 `#RRGGBB`，大小寫皆可；`brightness` 僅接受 0–100 的十進位整數；`on` 及 `save` 只接受字串 `0` 或 `1`。所有欄位驗證成功才一起套用。`save=0` 或省略時，停止變更約 1000ms 後保存；`save=1` 同步寫入後才回應。
+只改第 3 顆可送 `{"pixels":[{"index":3,"color":"#FFFFFF"}],"save":"auto"}`。一次可傳 1～8 筆，其他顆保留；`color` 與 `pixels` 不能同時出現。重複 index、超出範圍、未知欄位、錯誤型別或色碼均拒絕，整份驗證通過才一起套用。每顆可用 RGB 數值調整相對亮度，`brightness` 仍是整圈總亮度。
 
-成功回傳 200 與完整狀態。格式錯誤回傳 400 JSON 並保留原設定。立即保存失敗回傳 503 與狀態，燈光仍已套用，但 `saved=false`；網頁顯示保存錯誤。若 NVS 寫入暫時失敗，主迴圈每秒重試；若 NVS 初始化就失敗，需重新供電／檢查分割區，不會擅自清除 Flash。
+## 呼吸燈
 
-不存在的 `/api/*` 或錯誤 method 回傳 404；其他未知路徑 302 到 `http://192.168.4.1/`。動態回應加 `Cache-Control: no-store`。此本地控制介面以 AP 密碼作為存取邊界，沒有個別使用者帳號。
+讓目前配色同步呼吸：
 
-## 設定保存
+```json
+{
+  "on":true,
+  "brightness":60,
+  "effect":{"type":"breathe","periodMs":4000,"minPercent":10,"maxPercent":100},
+  "save":"now"
+}
+```
 
-NVS namespace `xlightbox`、key `state`，使用 Preferences `putULong64` 保存單一值：
-
-| bit | 內容 |
+| 欄位 | 意義／限制 |
 |---|---|
-| 63–48 | 格式辨識 `0x5841`（含版本） |
-| 47–33 | 保留為 0 |
-| 32 | 開關 |
-| 31–24 | 亮度百分比 |
-| 23–16 | R |
-| 15–8 | G |
-| 7–0 | B |
+| `type` | `static` 或 `breathe`；有傳 effect 物件時必填 |
+| `periodMs` | 完整「暗→亮→暗」週期，500～60000ms；初始 4000 |
+| `minPercent` | 最暗時占總亮度的百分比，0～100；初始 10 |
+| `maxPercent` | 最亮時占總亮度的百分比，0～100；初始 100，必須 ≥ minPercent |
 
-讀取時驗證格式、保留位與亮度範圍；無資料或格式不符使用暖黃預設。單一 NVS 值避免 R/G/B/亮度各自寫入造成混合狀態。掉電時尚未提交的修改可能回到先前值；本設計沒有掉電偵測或備援電源。
+省略的參數保留先前值。8 顆使用相同的平滑 cosine 曲線與相位，各自保留顏色；這版不提供每顆獨立週期／相位。總亮度 60%、呼吸範圍 10～100% 時，等效總亮度在 6～60% 之間變化，最後再套用 `kMaxOutput=128` 的輸出上限。`minPercent=0` 會在週期底部熄滅；min=max 則固定倍率。
 
-DHCP 的預設 DNS 位址為 AP 自身，符合本韌體的萬用 DNS 配置，參考 [ESP-NETIF DNS 行為](https://docs.espressif.com/projects/esp-idf/en/v4.4.7/esp32c3/api-reference/network/esp_netif.html#_CPPv422esp_netif_set_dns_infoP11esp_netif_t20esp_netif_dns_type_tP20esp_netif_dns_info_t)。
+ESP32 自行計時，App 離線仍繼續。目標更新間隔 20ms（約 50fps），不逐幀寫入 Flash；同步 HTTP 伺服器的慢速／不完整請求仍可能延遲動畫，不宣稱硬即時。
 
-參考：[Espressif Wi-Fi API](https://docs.espressif.com/projects/arduino-esp32/en/latest/api/wifi.html)、[Preferences API](https://docs.espressif.com/projects/arduino-esp32/en/latest/api/preferences.html)、[DNSServer 實作](https://github.com/espressif/arduino-esp32/blob/2.0.17/libraries/DNSServer/src/DNSServer.cpp)。
+開機、由關閉切為開啟，或改變效果參數時，由最暗端重新開始；單純改色／總亮度或重送完全相同設定不重啟相位。相位不保存，重開機重新起算。
+
+- 停止呼吸並保留配色、以總亮度恆亮：`{"effect":{"type":"static"},"save":"now"}`。
+- 關燈但保留配色與效果：`{"on":false,"save":"now"}`。
+- 重新開燈：`{"on":true,"save":"now"}`。
+
+## 保存與預覽
+
+| `save` | 行為 |
+|---|---|
+| `auto`（預設） | 啟用自動保存，停止設定變更約 1 秒後寫入 NVS |
+| `now` | 立即保存成功後才回應，之後維持自動保存 |
+| `none` | 只套用 RAM，取消目前狀態的待處理自動保存 |
+
+App 拖曳用 `none`，放開時送最後設定加 `now`。也可 `POST /api/v1/save`，body 為 `{}` 或空 body，保存當下**完整**狀態並恢復自動保存。
+
+`none` 是整個裝置的政策，不是私人草稿；其他用戶端後續送 `auto`／`now` 或操作網頁，可能把當時完整狀態一起保存。多人使用時，請將要保存的完整配色／效果與 `save=now` 放在同一個 state 請求。
+
+`saved=true` 表示目前設定與成功保存的內容相同。逾時不代表裝置未套用，請 GET 確認或重送相同設定；相同內容不增加 revision、不重複寫入、不重啟呼吸，保存政策仍照請求處理。
+
+## 狀態回應
+
+GET 或成功 POST state／save 回傳相同結構：
+
+```json
+{
+  "apiVersion":1,"revision":2,"on":true,"brightness":60,"ledCount":8,
+  "pixels":[
+    {"index":0,"color":"#FF0000"},{"index":1,"color":"#FF8000"},
+    {"index":2,"color":"#FFFF00"},{"index":3,"color":"#00FF00"},
+    {"index":4,"color":"#00FFFF"},{"index":5,"color":"#0000FF"},
+    {"index":6,"color":"#8000FF"},{"index":7,"color":"#FF0080"}
+  ],
+  "effect":{"type":"breathe","periodMs":4000,"minPercent":10,"maxPercent":100},
+  "saved":true,"storageOk":true,"savePolicy":"auto","maxOutput":128,"applied":true
+}
+```
+
+回傳設定而非呼吸當下 PWM。`revision` 僅在配色／亮度／開關／效果參數改變時增加，開機歸零、32-bit 可回捲，不是跨重啟版本號或鎖。`savePolicy` 回傳 `auto` 或 `none`。App 每 1～2 秒讀取同步即可。
+
+## 錯誤
+
+| HTTP | error.code | 說明 |
+|---|---|---|
+| 400 | `invalid_json`／`invalid_argument` | 格式、型別、欄位或範圍錯誤；不修改設定 |
+| 404 | `not_found` | 未知 `/api/v1/*` |
+| 405 | `method_not_allowed` | Method 錯誤，Allow header 列出允許方法 |
+| 413 | `payload_too_large` | JSON 超過 2048 bytes |
+| 415 | `unsupported_media_type` | Content-Type 不是 application/json |
+| 503 | `storage_failed` | 已套用但立即保存失敗；回完整 state + error，applied=true |
+
+一般錯誤：`{"error":{"code":"invalid_argument","message":"pixel index must be an integer in 0..7"},"applied":false}`。
+
+503 時不可顯示「已儲存」；韌體會在自動保存模式重試。NVS 初始化失敗則需重啟／檢查分割區。2048-byte 限制在應用 handler 驗證，底層 WebServer 會先讀取請求，不是防止任意巨大請求耗盡記憶體的網路防護。此介面為本地 AP 控制用途。
+
+## 舊網頁相容
+
+`GET /api/state`、`POST /api/light` 保留原 form-urlencoded 介面。舊 GET 的 color 代表第 0 顆，新增 `advanced` 表示不同配色或呼吸。舊 POST 明確切回整圈同色恆亮，包括網頁的儲存、開關及亮度操作；網頁會顯示此提示，僅輪詢不會改動 App 效果。
+
+舊 POST 必填 `color=#RRGGBB`、`brightness=0..100`、`on=0|1`；`save=1` 立即保存，`save=0` 或省略為自動保存。舊端點錯誤格式及錯誤 method 的 404 行為保持相容。
+
+## NVS 與升級
+
+namespace `xlightbox`／key `state_v2` 使用單一 42-byte blob 保存格式標記、8 顆 RGB、總亮度、開關、效果與 CRC32，避免逐欄寫入形成混合設定。讀取檢查長度、格式、CRC 與範圍，無效資料回暖黃預設。
+
+僅在 `state_v2` 不存在時讀舊 `state` 64-bit 值，轉為 8 顆同色恆亮，自動保存後完成遷移。保留舊 key，但不再同步；降版會讀舊值而非新版最近配色，舊韌體不能顯示逐顆／呼吸。
+
+保存後可恢復配色、模式與參數；未提交 RAM 預覽可能丟失。長按 BOOT 三秒恢復暖黃、40%、整圈同色恆亮並保存。參考 [Espressif Preferences API](https://docs.espressif.com/projects/arduino-esp32/en/latest/api/preferences.html)。
+
+## USB 診斷與網路
+
+115200 baud 傳送 `?` 提供兩行診斷 JSON，第 0 顆顏色為摘要。`apReady=true` 只表示初始化成功，不能證明手機收到訊號。第二行包含頻道、隱藏旗標、SSID 比對與 `txPowerQuarterDbm`；34 代表功率設定上限 8.5 dBm，並非射頻實測。參考 [Espressif Wi-Fi API](https://docs.espressif.com/projects/esp-idf/en/v4.4.7/esp32c3/api-reference/network/esp_wifi.html)。
+
+AP 無外網路由，HTTP 無 TLS。Android 應將請求綁定至裝置 Wi-Fi Network。原生 App 不需要 CORS；韌體不新增跨來源瀏覽器存取許可。新效果不改變既有 Captive Portal 路由。

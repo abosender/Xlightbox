@@ -55,6 +55,20 @@ Wi-Fi 私人密碼移至不提交的 `include/secrets.h`，公開版提供 `Chan
 
 已檢查暫存檔案與重新產生的原始碼 ZIP 不含本機 Wi-Fi 密碼；Git 排除虛擬環境、建置產物、韌體 ZIP、測試輸出與產生的網頁 header。`git diff --cached --check` 通過。
 
+## 2026-12-03 COM4 Wi-Fi 無法被搜尋排查
+
+另一塊 ESP32-C3 revision v0.4、4MB Flash 在 COM4 燒錄成功後，手機無法找到 `Xlightbox`；按 RESET、靠近並重新掃描仍無效。
+
+USB `?` 診斷取得持續增加的執行時間、`apReady=true`、`storageOk=true`；擴充診斷確認 SSID 正確、未隱藏、頻道 6、WPA2、beacon 100ms、AP 位址 `192.168.4.1`。原始驅動回報的功率上限為 `80`（20 dBm）。這些資料只證明軟體／驅動狀態，沒有證明空中訊號正常。
+
+保持 SSID、密碼、頻道及網頁不變，將啟動後的 Wi-Fi 功率上限設為 `34`（8.5 dBm）。使用獨立建置目錄成功編譯（Flash 790,804 bytes、RAM 39,780 bytes），重新燒錄四個映像並通過 hash 驗證；USB 讀回 `txPowerQuarterDbm=34`。
+
+**使用者確認降低功率後，手機已能搜尋、連線並開啟設定頁。** 後續 USB 查詢也讀到變更後的燈光設定，且 `saved=true`、`storageOk=true`。目前保留此功率上限，沒有重設使用者的燈光設定。
+
+結論：降低發射功率在這塊板的當前環境有效；尚未以儀器確認是供電、射頻設計或元件問題，也未量測連線距離或長時間穩定性。這次沒有執行完整 HTTP／DNS 自動測試。
+
+建置期間原 `.pio/build` 產物曾遺失，改用 `.pio/diagnostic-build` 編譯，再以 esptool 直接燒錄 `dist/firmware` 的完整映像；失敗的燒錄嘗試未計為成功。
+
 ## 實板網路自動檢查（尚待具備 Wi-Fi 的電腦）
 
 先燒錄、接好電路並將電腦 Wi-Fi 連上 Xlightbox，再執行：
@@ -64,6 +78,35 @@ python tests/device_smoke.py
 ```
 
 此測試會暫時變換顏色／亮度／開關並寫入設定，最後嘗試恢復原設定；使用者正在調光時不要同時執行。檢查 Captive Portal HTTP 導向、萬用 DNS、API 格式驗證、邊界值、立即儲存、自動儲存。若中途斷線無法恢復，重新連線後手動設定。
+
+## 2026-12-10 JSON API v1／韌體 2.0.0
+
+已完成主機驗證，新韌體尚未燒錄；先前 COM3／COM4 的驗收不代表新版 API 或呼吸效果已經通過實機測試。
+
+| 項目 | 結果 |
+|---|---|
+| ESP32-C3 PlatformIO 編譯與韌體封裝 | 通過，使用獨立 `.pio/api-build` 目錄 |
+| 共用 C++ 模型與 JSON 驗證器 | 通過逐顆更新、呼吸曲線、開關、亮度限制、時間溢位及保存策略測試 |
+| 輸入拒絕與原子更新 | 47 組無效請求通過，拒絕時不改動設定 |
+| NVS 格式 | 1,000 組編解碼、336 個單 bit 損壞拒絕、舊格式遷移通過 |
+| 網頁相容性 | 10 個 Playwright 情境通過，含 App 模式提示及未保存預覽提示 |
+| OpenAPI | 規格與請求範例驗證通過 |
+| 實機 HTTP／每顆顏色／呼吸／新版斷電恢復 | 尚未執行；需燒錄後連上裝置 Wi-Fi |
+| Android Kotlin 範例 | 未編譯、未真機測試；本機沒有 Android SDK／App Gradle 專案 |
+
+重現主機測試：
+
+```powershell
+$env:PLATFORMIO_BUILD_DIR = Join-Path (Get-Location) '.pio\api-build'
+.\.venv\Scripts\pio.exe run -e xlightbox
+# 原生測試額外需要：python -m pip install ziglang==0.13.0
+.\.venv\Scripts\python.exe scripts/test_native.py
+.\.venv\Scripts\python.exe tests/test_ui.py
+# 規格驗證額外需要：python -m pip install openapi-spec-validator
+.\.venv\Scripts\python.exe -m openapi_spec_validator docs/openapi.yaml
+```
+
+燒錄後，讓測試電腦連上 Xlightbox，再執行 `python tests/device_api_v1.py`。此測試會暫時改變燈光並寫入 Flash，最後嘗試還原原本完整設定；遇到尚未保存的預覽或儲存異常會先停止。仍需目視確認 0～7 顆的位置、不同顏色及呼吸節奏，並在保存後斷電五秒驗證復原。
 
 ## 完整手動驗收表
 

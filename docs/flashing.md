@@ -21,7 +21,7 @@ pio device monitor --port COM5 --baud 115200
 
 若使用本機 `.venv` 安裝 PlatformIO，可用 `.\.venv\Scripts\pio.exe` 代替 `pio`；公開儲存庫不包含虛擬環境。`COM5` 是範例，請改成實際埠號。只看到 COM1 不代表有偵測到 ESP32；可比較插拔前後的清單。
 
-固定依賴為 PlatformIO Espressif32 6.9.0（Arduino-ESP32 2.0.17）與 Adafruit NeoPixel 1.12.3。板型使用 ESP32-C3-DevKitM-1 的 4MB 編譯設定，已設定 SuperMini 原生 USB CDC 與 DIO/40MHz；不是把 DevKitM 的接腳排列當作 SuperMini 接腳排列。
+固定依賴為 PlatformIO Espressif32 6.9.0（Arduino-ESP32 2.0.17）、Adafruit NeoPixel 1.12.3 與 ArduinoJson 6.21.5。板型使用 ESP32-C3-DevKitM-1 的 4MB 編譯設定，已設定 SuperMini 原生 USB CDC 與 DIO/40MHz；不是把 DevKitM 的接腳排列當作 SuperMini 接腳排列。
 
 網頁由 `web/index.html` 在建置時嵌入 `include/web_page.h`；**不需要上傳檔案系統**。修改網頁後重新 Build/Upload 即可。不要直接修改自動產生的 header。
 
@@ -54,9 +54,11 @@ python flash.py --port COM5
 3. 進入下載模式後埠號可能改變，再執行 `pio device list`。
 4. Upload 後按一次 RESET。2026-11-30 的 COM3 實板測試中，燒錄器的自動重置沒有讓 AP 出現，手動按 RESET 後正常啟動；若燒錄成功卻看不到 Xlightbox，先做此步驟。程式不會等待序列監視器，因此拔掉電腦改接供電也會啟動。
 
-USB 序列埠保持連線時，可在 115200 baud 傳送 `?` 查詢唯讀 JSON 狀態，包含 AP 初始化狀態、連線數、目前顏色／亮度、儲存狀態與執行時間，不輸出 Wi-Fi 密碼。重啟或改接充電器後埠可能消失，需重新確認實際 COM 埠。此次未成功擷取 USB 狀態回應，功能驗收採手機操作與使用者確認。
+USB 序列埠保持連線時，可在 115200 baud 傳送 `?` 查詢唯讀 JSON 狀態，包含 AP 初始化狀態、連線數、目前顏色／亮度、儲存狀態與執行時間，以及驅動回報的頻道、隱藏旗標與發射功率上限，不輸出 Wi-Fi 密碼。重啟或改接充電器後埠可能消失，需重新確認實際 COM 埠。2026-12-03 已在 COM4 成功取得回應；欄位說明見 [USB 診斷](api.md#usb-診斷與網路)。
 
 ## 初次使用
+
+新版 JSON API 需韌體 2.0.0 起，燒錄後以 `GET /api/v1/info` 確認版本。既有單色設定會自動遷移；新配色與呼吸參數使用新 NVS key，詳細升降版行為見 [API 文件](api.md#nvs-與升級)。
 
 接回燈環與 5V 電源後，燈環預設暖黃 `#FFAA46`、亮度 40%。手機連上有密碼的 `Xlightbox`，開啟彈出的設定頁；未彈出時在瀏覽器輸入 **http://192.168.4.1/**（明確使用 HTTP）。
 

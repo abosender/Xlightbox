@@ -34,6 +34,7 @@ main{max-width:480px;margin:auto;padding:26px 22px 34px}header{display:flex;just
 </section>
 <div class="actions"><button id="defaults" type="button" disabled>恢復暖黃光</button><button id="save" type="button" class="primary" disabled>立即儲存</button></div>
 <p class="status" id="status" role="status" aria-live="polite">正在連接燈箱…</p>
+<p class="intro" id="modeHint" hidden>目前由 App 使用逐顆配色或呼吸效果；此頁顯示第 0 顆的顏色。操作此頁將切回整圈同色恆亮。</p>
 <noscript>請使用支援 JavaScript 的瀏覽器開啟 http://192.168.4.1/。</noscript>
 <footer>連上 Xlightbox 即可設定，無需網際網路。<br>手動開啟：<a href="http://192.168.4.1/">http://192.168.4.1/</a></footer>
 </main>
@@ -53,7 +54,9 @@ main{max-width:480px;margin:auto;padding:26px 22px 34px}header{display:flex;just
     power.setAttribute('aria-pressed', String(on)); power.textContent = on ? '開啟' : '關閉';
   }
   function report(s) {
+    document.getElementById('modeHint').hidden = !s.advanced;
     if (!s.storageOk) message('燈光已套用，但儲存失敗。請重新供電後再試。', true);
+    else if (!s.saved && s.savePolicy === 'none') message('目前是 App 暫存預覽，尚未保存。');
     else message(s.saved ? '已儲存，下次開機會恢復這個設定。' : '燈光已套用，約 1 秒後自動儲存…');
   }
   // XHR also works in older captive-portal mini browsers. Only one request at a time.

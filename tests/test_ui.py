@@ -24,7 +24,7 @@ async def main():
                 if fault["offline"]:
                     await route.abort()
                     return
-                if time.monotonic() - fault["changed"] > 1 and not fault["storage"]:
+                if time.monotonic() - fault["changed"] > 1 and not fault["storage"] and model.get("savePolicy") != "none":
                     model["saved"] = True
                 await route.fulfill(json=model)
             elif request.url.endswith("/api/light"):
@@ -34,7 +34,7 @@ async def main():
                 data = {k: v[0] for k, v in parse_qs(request.post_data).items()}
                 calls.append(data)
                 await asyncio.sleep(fault["delay"])
-                model.update(color=data["color"].upper(), brightness=int(data["brightness"]), on=data["on"] == "1",
+                model.update(color=data["color"].upper(), brightness=int(data["brightness"]), on=data["on"] == "1", advanced=False, savePolicy="auto",
                              saved=data["save"] == "1" and not fault["storage"], storageOk=not fault["storage"])
                 fault["changed"] = time.monotonic()
                 await route.fulfill(status=503 if fault["storage"] and data["save"] == "1" else 200, json=model)
@@ -111,6 +111,13 @@ async def main():
         model.update(color="#123456", brightness=25, on=True, saved=True)
         await expect(page.locator("#color")).to_have_value("#123456", timeout=5000)
         print("PASS: idle page syncs another client's update")
+
+        model.update(advanced=True, saved=False, savePolicy="none")
+        await expect(page.locator("#modeHint")).to_be_visible(timeout=5000)
+        await expect(page.locator("#status")).to_contain_text("App 暫存預覽")
+        await page.get_by_role("button", name="暖黃", exact=True).click()
+        await expect(page.locator("#modeHint")).to_be_hidden(timeout=5000)
+        print("PASS: advanced API state shows takeover warning; legacy action clears it")
 
         fault["offline"] = True
         await page.reload()

@@ -42,6 +42,10 @@ def post(color, brightness, on, save="1"):
 
 def main():
     initial = state()
+    code, _, body = request("/api/v1/state")
+    advanced_original = json.loads(body) if code == 200 else None
+    if advanced_original and not advanced_original["saved"]:
+        raise SystemExit("Save the current configuration before running this test; no changes made.")
     try:
         for probe in ("/generate_204", "/hotspot-detect.html", "/connecttest.txt", "/arbitrary-path"):
             code, headers, _ = request(probe)
@@ -88,7 +92,15 @@ def main():
         assert data["saved"] and data["color"] == "#321654"
         print("PASS: deferred auto-save")
     finally:
-        code, _, body = post(initial["color"], initial["brightness"], "1" if initial["on"] else "0")
+        if advanced_original:
+            payload = {key: advanced_original[key] for key in ("on", "brightness", "pixels", "effect")}
+            payload["save"] = "now"
+            req = urllib.request.Request(BASE + "/api/v1/state", data=json.dumps(payload).encode(),
+                                         headers={"Content-Type": "application/json"})
+            with opener.open(req, timeout=6) as response:
+                code, body = response.status, response.read()
+        else:
+            code, _, body = post(initial["color"], initial["brightness"], "1" if initial["on"] else "0")
         assert code == 200 and json.loads(body)["saved"], "Could not restore original light state"
         print("Original light state restored")
     print("Still test cold boot, real LED colors, phone popup, BOOT reset and temperature manually.")
