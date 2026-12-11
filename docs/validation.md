@@ -92,7 +92,7 @@ python tests/device_smoke.py
 | 網頁相容性 | 10 個 Playwright 情境通過，含 App 模式提示及未保存預覽提示 |
 | OpenAPI | 規格與請求範例驗證通過 |
 | 實機 HTTP／每顆顏色／呼吸／新版斷電恢復 | 尚未執行；需燒錄後連上裝置 Wi-Fi |
-| Android Kotlin 範例 | 未編譯、未真機測試；本機沒有 Android SDK／App Gradle 專案 |
+| Android App | 完整 App 已編譯、安裝並在 QCS8550 / Android 13 實機驗證（HTTP/API log/flow/breathe/sound sync）；舊 Kotlin 範例已由完整 App 取代 |
 
 重現主機測試：
 
@@ -118,11 +118,11 @@ $env:PLATFORMIO_BUILD_DIR = Join-Path (Get-Location) '.pio\api-build'
 - 共用燈光模型原生測試通過：47 組無效請求拒絕、呼吸與輸出限制、1,000 組保存編解碼、336 組單 bit 損壞檢查。
 - BLE 原生測試通過：MTU 23／185／247／517 對應封包尺寸、2048-byte 邊界、版本／flags／ID／順序／重複／交錯／逾時／溢位拒絕、組包重設及 JSON operation 驗證。
 - 舊網頁 10 個 Playwright 情境通過。API state/info 組裝由 HTTP／BLE 共用，HTTP 更新路徑不變。
-- OpenAPI 與文件 JSON 範例、Python 語法及 Android Manifest XML 驗證通過。
+- OpenAPI 與文件 JSON 範例、Python 語法、Android App 建置與 Manifest 驗證通過。
 
 重現：設定 `$env:PLATFORMIO_BUILD_DIR = Join-Path (Get-Location) '.pio\ble-build'` 後執行 `pio run -e xlightbox`、`python scripts/test_native.py`、`python tests/test_ui.py`。原生測試依賴同上節。
 
-**新版尚未燒錄。Android Kotlin 範例未編譯／未真機執行；本環境沒有 Android SDK／Java。** 原生測試驗證 framing 與參數模型，不能取代 NimBLE 真實連線回呼、配對／加密或 RF 共存驗收。
+**新版尚未燒錄。完整 Android App 已編譯、安裝並實機驗證；舊 Kotlin BLE 範例已移除。** 原生測試驗證 framing 與參數模型，不能取代 NimBLE 真實連線回呼、配對／加密或 RF 共存驗收。
 
 燒錄後必要驗收：
 

@@ -2,9 +2,11 @@
 
 韌體 **2.0.0 起**提供 JSON API，基底網址為 **`http://192.168.4.1`**。App 先連上有密碼的 `Xlightbox` Wi-Fi，直接呼叫 API，不需要透過 Captive Portal 登入。舊韌體只有 `/api/state`、`/api/light`，使用新版 API 前需重新燒錄。
 
-機器可讀規格：[OpenAPI 3.0](openapi.yaml)。Android 整合：[連線、權限與 Kotlin 範例](android.md)。
+機器可讀規格：[OpenAPI 3.0](openapi.yaml)。Android 整合：[完整 App、連線與權限](android.md)。
 
 韌體 **2.1.0 起**同時提供 [BLE GATT API](ble-api.md)，共用本頁的 state／Update 欄位、驗證及 NVS 設定。HTTP 路徑保持相容；info 新增 transports、ble 能力資料。最後由裝置實際套用的有效更新生效，無論來自 Wi-Fi 或 BLE。
+
+韌體 **2.2.0 起**的 `effect` 新增 `type:"flow"`（彗星流光）、`tail`（同時亮起的 LED 數，1～8）與 `curve`（`linear`／`easeIn`／`easeOut`／`easeInOut`／`cosine`）；`breathe` 也接受 `curve`。**2.2.1 起**尾巴以 gamma 1.8 從 head（1.0）均勻衰減到 0，`effect.gamma` 可設 0.5～3.0（預設 1.8，1.0 為線性），head 永遠最亮。**2.2.2 起**新增暫存 `type:"sound"`，讓 App 串流播放語音（TTS）用的亮度包絡；sound 永不寫入 NVS。舊 2.0／2.1 用戶端仍可只送 `static`／`breathe`，省略的新欄位會沿用目前值。
 
 ## 端點
 
@@ -15,7 +17,7 @@
 | POST | `/api/v1/state` | 一次更新指定欄位，未指定者保持不變 |
 | POST | `/api/v1/save` | 立即保存目前完整設定 |
 
-POST 使用 `Content-Type: application/json` 與 `Content-Length`，最多 2048 bytes。不使用 query parameters 或 chunked body；Kotlin 範例已設定固定長度傳輸。回應一律 JSON 並禁止快取。Wi-Fi 密碼是存取邊界，沒有額外 API token；最多 4 個 Wi-Fi 用戶端，最後被裝置接受的更新生效。
+POST 使用 `Content-Type: application/json` 與 `Content-Length`，最多 2048 bytes。不使用 query parameters 或 chunked body；完整 App 已設定固定長度傳輸。回應一律 JSON 並禁止快取。Wi-Fi 密碼是存取邊界，沒有額外 API token；最多 4 個 Wi-Fi 用戶端，最後被裝置接受的更新生效。
 
 ## 整圈同色、恆亮
 
@@ -60,27 +62,88 @@ LED 編號 `0～7`，由燈環 DIN 接收資料的第一顆開始，順序依實
 {
   "on":true,
   "brightness":60,
-  "effect":{"type":"breathe","periodMs":4000,"minPercent":10,"maxPercent":100},
+  "effect":{"type":"breathe","periodMs":4000,"minPercent":10,"maxPercent":100,"curve":"cosine"},
   "save":"now"
 }
 ```
 
 | 欄位 | 意義／限制 |
 |---|---|
-| `type` | `static` 或 `breathe`；有傳 effect 物件時必填 |
+| `type` | `static`、`breathe`、`flow` 或 `sound`；有傳 effect 物件時必填（sound 另見下節） |
 | `periodMs` | 完整「暗→亮→暗」週期，500～60000ms；初始 4000 |
 | `minPercent` | 最暗時占總亮度的百分比，0～100；初始 10 |
 | `maxPercent` | 最亮時占總亮度的百分比，0～100；初始 100，必須 ≥ minPercent |
+| `curve` | `linear`／`easeIn`／`easeOut`／`easeInOut`／`cosine`；初始 `cosine` |
 
-省略的參數保留先前值。8 顆使用相同的平滑 cosine 曲線與相位，各自保留顏色；這版不提供每顆獨立週期／相位。總亮度 60%、呼吸範圍 10～100% 時，等效總亮度在 6～60% 之間變化，最後再套用 `kMaxOutput=128` 的輸出上限。`minPercent=0` 會在週期底部熄滅；min=max 則固定倍率。
+省略的參數保留先前值。8 顆使用相同的 `curve` 曲線（預設 cosine）與相位，各自保留顏色；這版不提供每顆獨立週期／相位。總亮度 60%、呼吸範圍 10～100% 時，等效總亮度在 6～60% 之間變化，最後再套用 `kMaxOutput=128` 的輸出上限。`minPercent=0` 會在週期底部熄滅；min=max 則固定倍率。
 
 ESP32 自行計時，App 離線仍繼續。目標更新間隔 20ms（約 50fps），不逐幀寫入 Flash；同步 HTTP 伺服器的慢速／不完整請求仍可能延遲動畫，不宣稱硬即時。
 
-開機、由關閉切為開啟，或改變效果參數時，由最暗端重新開始；單純改色／總亮度或重送完全相同設定不重啟相位。相位不保存，重開機重新起算。
+開機、由關閉切為開啟，或改變 `effect.type`（static/breathe/flow/sound）時，由最暗端／0 重新開始；只改 `periodMs`／`minPercent`／`maxPercent`／`tail`／`curve`／`gamma` 會保留目前相位。相位不保存，重開機重新起算。
 
 - 停止呼吸並保留配色、以總亮度恆亮：`{"effect":{"type":"static"},"save":"now"}`。
 - 關燈但保留配色與效果：`{"on":false,"save":"now"}`。
 - 重新開燈：`{"on":true,"save":"now"}`。
+
+## 流光（Flow）
+
+彗星般的流光由韌體自行計算，App 只要送一次設定：
+
+```json
+{
+  "on":true,
+  "brightness":60,
+  "pixels":[
+    {"index":0,"color":"#FF0000"},{"index":1,"color":"#FF8000"},
+    {"index":2,"color":"#FFFF00"},{"index":3,"color":"#00FF00"},
+    {"index":4,"color":"#00FFFF"},{"index":5,"color":"#0000FF"},
+    {"index":6,"color":"#8000FF"},{"index":7,"color":"#FF0080"}
+  ],
+  "effect":{"type":"flow","periodMs":2000,"tail":3,"curve":"easeInOut"},
+  "save":"now"
+}
+```
+
+| 欄位 | 意義／限制 |
+|---|---|
+| `periodMs` | 頭部繞完一圈的時間，500～60000ms；初始 4000 |
+| `tail` | 同時亮起的 LED 數（含頭部），1～8；初始 8 |
+| `curve` | 頭部位置的曲線，選項同上；初始 `cosine` |
+| `gamma` | 尾巴亮度 gamma，0.5～3.0；初始 1.8。1.0 為線性，數值越大尾巴越暗、越小越均勻 |
+
+頭部最亮（固定 1.0），後方 `tail-1` 顆以 `factor = pow(1 - 距離/tail, gamma)` 漸暗，沒亮到的部分全暗；到結尾會繞回 index 0。`/api/v1/info` 的 `flow.gamma` 提供 `{min:0.5,max:3.0,default:1.8}`。顏色沿用目前 `pixels`，因此可先送配色再送 flow，或同一個請求一起送。韌體每 20ms 更新一次（約 50fps），不逐幀寫入 Flash，App 離線仍繼續。
+
+## 聲音包絡（Sound，TTS 同步）
+
+App 先在本地算好語音（TTS）的音量或亮度包絡，再一次把整段百分比串流給裝置，由板子在 `startDelayMs` 後按 `frameMs` 逐格播放，App 即可同時啟動 AudioTrack：
+
+```json
+{
+  "on":true,
+  "brightness":80,
+  "color":"#FFFFFF",
+  "effect":{"type":"sound","frameMs":40,"levels":[0,20,60,100,60,20,0],"minPercent":0,"maxPercent":100,"startDelayMs":200},
+  "save":"none"
+}
+```
+
+| 欄位 | 意義／限制 |
+|---|---|
+| `type` | 固定 `sound`；切到 sound 時 `levels` 必填 |
+| `levels` | 每格亮度百分比陣列，1～500 個 0～100 整數；8 顆 LED 共用當下這一格 |
+| `frameMs` | 每格持續時間，20～100ms；初始 40 |
+| `minPercent`／`maxPercent` | 把 0～100 的 level 映射到 `min + (max-min)*level/100`；初始 0／100，映射後同樣套用總亮度與 `kMaxOutput` |
+| `startDelayMs` | 送出後延後開始播放的毫秒數，0～2000；初始 0。延遲期間維持第一格 |
+
+播放中亮度倍率為 `minPercent + (maxPercent-minPercent) * levels[min(elapsed/frameMs, count-1)] / 100`，其中 `elapsed` 自套用起算、已先扣掉 `startDelayMs`。超過最後一格後**維持最後一格**，直到下一次 state 請求；延遲期間維持第一格。切換到 sound 會從頭重播；切換到其他效果或關燈即停止並恢復原有相位行為。與其他效果一致，完全相同的 sound 設定（含 levels）不重播，需改變任一 level 或先切換到其他效果。
+
+**sound 是暫存效果**：`save` 一律強制為 `none`（即使送 `auto`／`now` 也一樣），levels 不會寫入 NVS；此時 `saved` 回報 `false`。要保存的配色／亮度請另外送一般 state，NVS 會保留切到 sound 前的效果，重開機不會重播包絡。State 回應只摘要 `levelCount`，不回傳全部 levels：
+
+```json
+"effect":{"type":"sound","periodMs":4000,"minPercent":0,"maxPercent":100,"tail":8,"curve":"cosine","gamma":1.8,"frameMs":40,"startDelayMs":200,"levelCount":7}
+```
+
+單一請求仍受 2048 bytes 限制：500 格若每格 3 位數會接近上限，實務上常用 1～3 位數並控制長度。`/api/v1/info` 的 `sound` 提供 `{minFrameMs:20,maxFrameMs:100,defaultFrameMs:40,maxLevels:500,maxStartDelayMs:2000,persistent:false}`。
 
 ## 保存與預覽
 
@@ -91,6 +154,8 @@ ESP32 自行計時，App 離線仍繼續。目標更新間隔 20ms（約 50fps�
 | `none` | 只套用 RAM，取消目前狀態的待處理自動保存 |
 
 App 拖曳用 `none`，放開時送最後設定加 `now`。也可 `POST /api/v1/save`，body 為 `{}` 或空 body，保存當下**完整**狀態並恢復自動保存。
+
+`sound` 是例外：無論 `save` 送什麼都強制 `none`，包絡與 levels 只留在 RAM。若在 sound 播放中呼叫 `/api/v1/save`，裝置會保存切換前的效果而非包絡（該次回應可能短暫顯示 `saved:true`，但重開機只會恢復切換前的效果）。
 
 `none` 是整個裝置的政策，不是私人草稿；其他用戶端後續送 `auto`／`now` 或操作網頁，可能把當時完整狀態一起保存。多人使用時，請將要保存的完整配色／效果與 `save=now` 放在同一個 state 請求。
 
@@ -109,12 +174,12 @@ GET 或成功 POST state／save 回傳相同結構：
     {"index":4,"color":"#00FFFF"},{"index":5,"color":"#0000FF"},
     {"index":6,"color":"#8000FF"},{"index":7,"color":"#FF0080"}
   ],
-  "effect":{"type":"breathe","periodMs":4000,"minPercent":10,"maxPercent":100},
+  "effect":{"type":"breathe","periodMs":4000,"minPercent":10,"maxPercent":100,"tail":8,"curve":"cosine","gamma":1.8},
   "saved":true,"storageOk":true,"savePolicy":"auto","maxOutput":128,"applied":true
 }
 ```
 
-回傳設定而非呼吸當下 PWM。`revision` 僅在配色／亮度／開關／效果參數改變時增加，開機歸零、32-bit 可回捲，不是跨重啟版本號或鎖。`savePolicy` 回傳 `auto` 或 `none`。App 每 1～2 秒讀取同步即可。
+回傳設定而非呼吸當下 PWM。`revision` 僅在配色／亮度／開關／效果參數改變時增加，開機歸零、32-bit 可回捲，不是跨重啟版本號或鎖。`savePolicy` 回傳 `auto` 或 `none`。App 每 1～2 秒讀取同步即可。sound 進行中 `saved` 通常為 `false`、`savePolicy` 為 `none`，`effect` 只帶 `frameMs`、`startDelayMs`、`levelCount`，不回傳整個 levels。
 
 ## 錯誤
 
@@ -139,11 +204,13 @@ GET 或成功 POST state／save 回傳相同結構：
 
 ## NVS 與升級
 
-namespace `xlightbox`／key `state_v2` 使用單一 42-byte blob 保存格式標記、8 顆 RGB、總亮度、開關、效果與 CRC32，避免逐欄寫入形成混合設定。讀取檢查長度、格式、CRC 與範圍，無效資料回暖黃預設。
+namespace `xlightbox`／key `state_v2` 使用單一 45-byte blob 保存格式標記、8 顆 RGB、總亮度、開關、效果、`gammaQ`（gamma×50）與 CRC32，避免逐欄寫入形成混合設定。讀取檢查長度、格式、CRC 與範圍，無效資料回暖黃預設。
+
+可讀 v2（42 bytes）、v3（44 bytes）與 v4（45 bytes）；v2／v3 載入 gamma 1.8，v4 讀取第 16 byte 的 `gammaQ`（25～150，對應 gamma 0.5～3.0）。舊 2.2.3 的 v4 記錄同長度同位移，其第 16 byte（舊 curveStrength，實板為 100）會解讀為 gamma 2.0；舊 Loop 曲線值 5 在五種曲線模型下視為損壞。保存一律寫成 v4，配色、tail、curve、gamma 均可保留。目前 API 不接受 `curveStrength`／`loop`；上述僅為舊 NVS 記錄的相容讀取行為。
 
 僅在 `state_v2` 不存在時讀舊 `state` 64-bit 值，轉為 8 顆同色恆亮，自動保存後完成遷移。保留舊 key，但不再同步；降版會讀舊值而非新版最近配色，舊韌體不能顯示逐顆／呼吸。
 
-保存後可恢復配色、模式與參數；未提交 RAM 預覽可能丟失。長按 BOOT 三秒恢復暖黃、40%、整圈同色恆亮並保存。參考 [Espressif Preferences API](https://docs.espressif.com/projects/arduino-esp32/en/latest/api/preferences.html)。
+保存後可恢復配色、模式與參數；未提交 RAM 預覽可能丟失。長按 BOOT 三秒恢復暖黃、40%、整圈同色恆亮並保存。暫存 `sound` 包絡不佔用 NVS：切到 sound 前的效果仍是最後保存值，重新開機不會重播。參考 [Espressif Preferences API](https://docs.espressif.com/projects/arduino-esp32/en/latest/api/preferences.html)。
 
 ## USB 診斷與網路
 

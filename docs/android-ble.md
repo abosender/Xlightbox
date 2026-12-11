@@ -1,12 +1,12 @@
 # Android BLE 整合
 
-保留 [Wi-Fi client](android.md)，新增 [XlightboxBleClient.kt](../examples/android/XlightboxBleClient.kt) 與 [XlightboxBleProtocol.kt](../examples/android/XlightboxBleProtocol.kt)。兩者都有 `info()`、`state()`、`update(JSONObject)`、`save()`，App 可選擇傳輸方式。BLE 不需連 Xlightbox Wi-Fi，也不需 HTTP cleartext 設定。
+完整 App 目前使用 HTTP；BLE 協定見 [ble-api.md](ble-api.md)。專案不再附舊 Kotlin BLE client 範例；下列權限與掃描說明仍適用自行整合 BLE 的 App。
 
-BLE 範例最低 API 23、compileSdk 33 以上，需要專案既有的 kotlinx-coroutines-android；JSONObject 與 Bluetooth API 由 Android 提供。本環境沒有 Android SDK／Java，範例尚未編譯或真機驗證；不是完整 APK、掃描選擇畫面或權限 Activity。
+自行整合 BLE 的 App 最低 API 23、compileSdk 33 以上，需要 kotlinx-coroutines-android；JSONObject 與 Bluetooth API 由 Android 提供。本專案不再附 BLE client 範例；完整 App 目前使用 HTTP。以下為 BLE 協定、權限與掃描說明。
 
 ## 權限與掃描
 
-合併 [Manifest 片段](../examples/android/AndroidManifest.fragment.xml)。Android 12+ 執行期取得 BLUETOOTH_SCAN、BLUETOOTH_CONNECT；舊版 BLE 掃描需定位權限／定位服務。片段的定位 maxSdk 32 是因 Wi-Fi 仍有需求，不代表 Android 12+ BLE 需要定位。App 不作 peripheral 廣播，不需 BLUETOOTH_ADVERTISE。
+參考完整 App 的 `app/src/main/AndroidManifest.xml`；自行整合 BLE 時，合併所需的權限宣告。Android 12+ 執行期取得 BLUETOOTH_SCAN、BLUETOOTH_CONNECT；舊版 BLE 掃描需定位權限／定位服務。定位 `maxSdk 32` 是因 Wi-Fi 仍有需求，不代表 Android 12+ BLE 需要定位。App 不作 peripheral 廣播，不需 BLUETOOTH_ADVERTISE。
 
 處理缺少硬體、藍牙關閉、拒絕權限及系統開啟藍牙提示；`@SuppressLint("MissingPermission")` 不代表已授權。參考 [Android Bluetooth permissions](https://developer.android.com/develop/connectivity/bluetooth/bt-permissions)。
 

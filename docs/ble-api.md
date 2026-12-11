@@ -28,7 +28,7 @@ App 以 service UUID 掃描，不能只依名稱判斷。多台裝置用 `info.d
 5. 送 `info`、`get`，之後送 `set` 或 `save`。每個 fragment 用 Write with response 並等待 callback，完整 response 收完才能開始下一個請求。
 6. 閒置時每 1～2 秒 `get` 同步 Wi-Fi 更新；沒有主動狀態推播，呼吸不逐幀傳輸。
 
-Android：[BLE client](../examples/android/XlightboxBleClient.kt)、[編解碼](../examples/android/XlightboxBleProtocol.kt)、[整合指南](android-ble.md)。提供整合原始碼，不是完整 APK。
+完整 Android App（HTTP）在 [`examples/android/`](../examples/android/README.md)；BLE 協定與整合方式見本頁與 [android-ble.md](android-ble.md)。舊 Kotlin BLE client 範例已由完整 App 取代、移除。
 
 ## JSON API
 
@@ -87,6 +87,14 @@ Android：[BLE client](../examples/android/XlightboxBleClient.kt)、[編解碼](
 {"op":"set","state":{"on":false,"save":"now"}}
 ```
 
+**TTS 亮度包絡（暫存 sound）：**
+
+```json
+{"op":"set","state":{"color":"#FFFFFF","brightness":80,"effect":{"type":"sound","frameMs":40,"levels":[0,20,60,100,60,20,0],"minPercent":0,"maxPercent":100,"startDelayMs":200},"save":"none"}}
+```
+
+`sound` 與 HTTP 走同一驗證路徑：`levels` 1～500 個 0～100、`frameMs` 20～100（初始 40）、`startDelayMs` 0～2000（初始 0）；8 顆 LED 共用當下 level，播放完維持最後一格。切到 sound 時 `save` 一律強制 `none`，levels 不寫 NVS，`saved` 回報 `false`；state 回應只帶 `frameMs`／`startDelayMs`／`levelCount`。細節見 [HTTP API](api.md)。
+
 只改顏色不停止呼吸；`static` 停止呼吸但保留配色；關燈保留效果。關→開或效果參數改變會從最暗端重啟，相同設定不重啟。
 
 ## 回應與保存
@@ -101,7 +109,7 @@ Android：[BLE client](../examples/android/XlightboxBleClient.kt)、[編解碼](
 
 `save=auto`（省略時預設）約 1 秒不再變動後保存；`now` 回應前保存；`none` 是 RAM 預覽並停用目前全域自動保存，直到後續 auto／now／save 指令啟用。保存策略為共用狀態，Wi-Fi 控制者也可修改或保存它。get 不啟用自動保存；以 saved=true 判斷保存成功，不能只看 ATT write 成功。
 
-NVS 仍為 state_v2，與 2.0.0 相容；兩種傳輸保存同一組設定。重新供電恢復配色與效果，呼吸相位不保存。
+NVS 仍為 state_v2，與 2.0.0 相容（v2／v3／v4 可讀，新寫入為 45-byte v4）；兩種傳輸保存同一組設定，`effect.gamma` 也走同一驗證與補值路徑。重新供電恢復配色與效果，呼吸相位不保存。暫存 `sound` 包絡不寫 NVS：播放中呼叫 `save` 會保存切換前的效果，重開機不重播。
 
 ## GATT frame v1
 

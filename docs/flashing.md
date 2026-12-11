@@ -62,6 +62,10 @@ USB 序列埠保持連線時，可在 115200 baud 傳送 `?` 查詢唯讀 JSON �
 
 BLE／Wi-Fi 同時控制需 2.1.0 起，保留原分割區與 state_v2。先前燒入的 2.0.0 不含 BLE；需更新後依 [BLE API](ble-api.md)配對。USB `?` 第三行可查版本及 BLE 初始化／連線／加密狀態。新版本尚待實機雙無線驗收。
 
+2.2.0 起 effect 新增 native `flow`（`tail` 1～8、`curve` 五種）與 breathe `curve`；2.2.1 起尾巴預設 gamma 1.8（head 固定最亮），可用 `effect.gamma` 0.5～3.0 調整。App 偵測到 `effects` 含 `flow` 後會只送一次設定，由板子自行動畫。NVS 仍使用 `state_v2` key，v2／v3 舊資料會自動讀取並在下次保存時升為 45-byte v4。
+
+2.2.2 起 effect 新增暫存 `sound`（TTS 亮度包絡，`levels` 1～500 格、`frameMs` 20～100ms、`startDelayMs` 0～2000ms）。App 偵測到 `effects` 含 `sound` 後可一次送上包絡；sound 不寫 NVS，`save` 強制 `none`，重開機不重播。
+
 接回燈環與 5V 電源後，燈環預設暖黃 `#FFAA46`、亮度 40%。手機連上有密碼的 `Xlightbox`，開啟彈出的設定頁；未彈出時在瀏覽器輸入 **http://192.168.4.1/**（明確使用 HTTP）。
 
 此 AP 只提供燈光設定，不提供網際網路。手機詢問時選「保持連線／仍然使用此網路」。調整後等畫面顯示「已儲存」再斷電；下次會恢復顏色、亮度和開關狀態。關燈後 Wi-Fi 仍然可用。
