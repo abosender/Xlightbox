@@ -8,6 +8,32 @@
 
 先拔除外接 5V 電源及燈環線束，再用**可傳資料**的 USB 線把 SuperMini 接到電腦。不要同時接外部 5V 與電腦 USB；燒錄結束後拔除電腦 USB 再恢復燈環與外部供電。
 
+## Python 環境（venv）
+
+`flash.py` 會用「執行它的那個 Python」去呼叫 `python -m esptool`，所以該環境必須裝好 esptool 4.5.1。建議用獨立 venv，避免污染系統 Python：
+
+Windows（PowerShell）：
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install --upgrade pip
+python -m pip install esptool==4.5.1
+python -m esptool version
+```
+
+Linux／macOS：
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install --upgrade pip
+python -m pip install esptool==4.5.1
+python -m esptool version
+```
+
+`python -m esptool version` 要顯示 4.5.1；看到 `No module named esptool` 表示 venv 沒啟用。之後維持啟用狀態執行 `python flash.py --port COM5`，結束再 `deactivate`。若 PowerShell 阻擋啟用腳本，可先用 `Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass`，或改用 cmd 的 `.venv\Scripts\activate.bat`。已經有 PlatformIO 的 `.venv` 時，直接在裡面 `pip install esptool==4.5.1` 即可；用 `pio run -t upload` 則不需要這步。
+
 ## 方法一：PlatformIO 原始碼專案
 
 安裝 VS Code 的 PlatformIO IDE，開啟含 `platformio.ini` 的專案資料夾，選擇 `xlightbox` 環境後 Build，再 Upload。或使用 PlatformIO CLI：
@@ -27,7 +53,7 @@ pio device monitor --port COM5 --baud 115200
 
 ## 方法二：直接燒錄已編譯檔
 
-先以 `pio run` 建置，會產生本機 `dist/Xlightbox-firmware.zip`；公開儲存庫不附含私人密碼的預編譯檔。解壓該套件，在解壓資料夾開啟終端機：
+先以 `pio run` 建置，會產生本機 `dist/Xlightbox-firmware.zip`。解壓後在**已啟用 venv** 的終端機執行 `flash.py`；公開儲存庫不附含私人密碼的預編譯檔。解壓該套件，在解壓資料夾開啟終端機：
 
 ```powershell
 python -m pip install esptool==4.5.1
