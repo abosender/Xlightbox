@@ -9,6 +9,10 @@ QCS8550 / Android 裝置上的 **Xlightbox 燈箱控制 App**。裝置已自動�
 - `compileSdk 36` / `targetSdk 36` / `minSdk 26`
 - 實機驗證：Aida3_YoKai（Android 13, arm64-v8a, 1920x1080 橫向）
 
+![Xlightbox Control 主畫面](screenshots/app-main.png)
+
+主畫面：左側是 8 顆 LED 環形預覽與基本色，右側是亮度、電源與效果（Solid／Breathe／Flow）；上方狀態列顯示連線結果與 `rev · fw · deviceId`。
+
 ## 功能
 
 - 連線狀態列（綠=已連線、紅=未連線），顯示 **`rev · fw · deviceId`**；`rev` 是板子 state revision，`fw` 來自 `/api/v1/info`。
@@ -67,6 +71,8 @@ implementation 'com.github.antonpopoff:colorwheel:1.1.13'   // Maven Central, MI
 逐格播放；App 同時用 `AudioTrack` 播同一段音訊，8 顆 LED 的音量同步由板子完成，
 **不是** per-frame HTTP。
 
+![Speech 與 Dynamics](screenshots/app-speech.png)
+
 - 音檔：`app/src/main/assets/stories/story_0..2.wav`（3 段故事）與
   `app/src/main/assets/music/test_song.wav`（《The Entertainer》20 秒，Scott Joplin，公有領域），
   皆 24 kHz 單聲道 PCM16。**沒有 TTS、沒有模型檔、不需要 adb push 模型**。
@@ -101,6 +107,10 @@ implementation 'com.github.antonpopoff:colorwheel:1.1.13'   // Maven Central, MI
 - API log 會把 `effect.levels` 摘要成 `"levels":N`；需要完整 JSON 時看
   `adb logcat -s XlightboxApi`（`POST <bytes>B <json>`）。
 - 音檔缺失／格式不符時會顯示 `Speech failed: …`（不會退回 TTS）。
+
+![API log](screenshots/app-api-log.png)
+
+API log 固定在右側底部、預設隱藏；圖中為 Music test 播放中的 `sound` POST 摘要（`levels` 只顯示數量）。
 
 ## 建置
 

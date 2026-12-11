@@ -62,6 +62,8 @@ ESP32-C3 SuperMini + 8 顆 WS2812 RGB 燈環。USB 5V 供電，開機先恢復�
 
 完整 App 位於 [`examples/android/`](examples/android/)，包含環形 LED 預覽、HSV 色環、隨機七彩、基本色、呼吸／流光曲線、tail gamma、固定式 API log，以及 3 段故事＋1 首測試音樂的 sound sync；建置與操作見 [`examples/android/README.md`](examples/android/README.md)。
 
+![Xlightbox Control 主畫面](examples/android/screenshots/app-main.png)
+
 ```json
 {"pixels":[{"index":0,"color":"#FF0000"},{"index":7,"color":"#0000FF"}],"on":true,"brightness":60,"effect":{"type":"breathe","periodMs":4000,"minPercent":10,"maxPercent":100,"curve":"cosine"},"save":"now"}
 ```
