@@ -13,8 +13,9 @@ ESP32-C3 SuperMini + 8 顆 WS2812 RGB 燈環。USB 5V 供電，開機先恢復�
 - 韌體 2.1.0 新增加密 BLE GATT，與 Wi-Fi 同時啟用並共用設定；1 台 BLE central，系統配對與 bonding。
 - 韌體 2.2.0 新增 native `flow` 效果（`tail` 1～8 顆、`curve` 五種）與 breathe `curve`；2.2.1 起尾巴預設以 gamma 1.8 從 head（1.0）均勻衰減，`effect.gamma` 可在 0.5～3.0 間調整（1.0 為線性），head 永遠最亮。設定一次後由板子自行動畫，App 不需逐幀呼叫 API。
 - 韌體 2.2.2 新增暫存 `sound` 效果：App 把語音或音樂算好的亮度包絡（1～500 格、每格 0～100%、`frameMs` 20～100ms）一次送上，板子延後 `startDelayMs`（0～2000ms）後逐格播放，8 顆同步。App 內建 3 段故事與 1 首測試音樂；sound 不寫 NVS，`save` 一律視為 `none`。
+- 韌體 2.3.0 新增常駐聲音同步校正：`GET`／`POST /api/v1/calibration` 保存 App 計算 sound 包絡用的 `dynamics`（0～100）與 `releaseMs`（10～200），成功設定即寫入 NVS、重開機保留，`{"reset":true}` 回預設 18／50；`/api/v1/info` 的 `sound.calibration` 同步提供。App 只讀取並唯讀顯示這組參數。
 - 燈光關閉狀態也記住；開機後長按 BOOT 三秒可恢復暖黃預設。
-- 目前韌體版本 **2.2.3**；預編譯映像 `Xlightbox-firmware.zip` 與 Android App APK 見 [Releases](https://github.com/abosender/Xlightbox/releases)（映像使用公開範例密碼）。
+- 目前韌體版本 **2.3.0**；預編譯映像 `Xlightbox-firmware.zip` 與 Android App APK 見 [Releases](https://github.com/abosender/Xlightbox/releases)（映像使用公開範例密碼）。
 
 「一開機」指韌體開始執行後儘早點燈，仍有晶片啟動時間；燈光不等待 Wi-Fi 或手機連線。剛調整就斷電、尚未儲存的變更不會保留；以頁面的「已儲存」為準。[Espressif Preferences](https://docs.espressif.com/projects/arduino-esp32/en/latest/api/preferences.html)提供掉電後保留設定的 NVS 功能。
 

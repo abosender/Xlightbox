@@ -8,6 +8,8 @@
 
 韌體 **2.2.0 起**的 `effect` 新增 `type:"flow"`（彗星流光）、`tail`（同時亮起的 LED 數，1～8）與 `curve`（`linear`／`easeIn`／`easeOut`／`easeInOut`／`cosine`）；`breathe` 也接受 `curve`。**2.2.1 起**尾巴以 gamma 1.8 從 head（1.0）均勻衰減到 0，`effect.gamma` 可設 0.5～3.0（預設 1.8，1.0 為線性），head 永遠最亮。**2.2.2 起**新增暫存 `type:"sound"`，讓 App 串流播放語音（TTS）用的亮度包絡；sound 永不寫入 NVS。舊 2.0／2.1 用戶端仍可只送 `static`／`breathe`，省略的新欄位會沿用目前值。
 
+韌體 **2.3.0 起**新增常駐的聲音同步校正 `GET`／`POST /api/v1/calibration`：`dynamics`（0～100）與 `releaseMs`（10～200）是 App 產生 sound 包絡時必須套用的參數，設定成功會寫入 NVS 並標記 `calibrated=true`，重開機仍保留；`reset` 回到預設 18／50 並清除標記。App 只讀取並以唯讀方式顯示，不再自行提供輸入。
+
 ## 端點
 
 | Method | 路徑 | 用途 |
@@ -16,6 +18,8 @@
 | GET | `/api/v1/state` | 完整配色、效果、亮度、開關、儲存狀態 |
 | POST | `/api/v1/state` | 一次更新指定欄位，未指定者保持不變 |
 | POST | `/api/v1/save` | 立即保存目前完整設定 |
+| GET | `/api/v1/calibration` | 讀取聲音同步校正（Dynamics／Release） |
+| POST | `/api/v1/calibration` | 設定或重設聲音同步校正並寫入 NVS |
 
 POST 使用 `Content-Type: application/json` 與 `Content-Length`，最多 2048 bytes。不使用 query parameters 或 chunked body；完整 App 已設定固定長度傳輸。回應一律 JSON 並禁止快取。Wi-Fi 密碼是存取邊界，沒有額外 API token；最多 4 個 Wi-Fi 用戶端，最後被裝置接受的更新生效。
 
@@ -143,7 +147,57 @@ App 先在本地算好語音（TTS）的音量或亮度包絡，再一次把整�
 "effect":{"type":"sound","periodMs":4000,"minPercent":0,"maxPercent":100,"tail":8,"curve":"cosine","gamma":1.8,"frameMs":40,"startDelayMs":200,"levelCount":7}
 ```
 
-單一請求仍受 2048 bytes 限制：500 格若每格 3 位數會接近上限，實務上常用 1～3 位數並控制長度。`/api/v1/info` 的 `sound` 提供 `{minFrameMs:20,maxFrameMs:100,defaultFrameMs:40,maxLevels:500,maxStartDelayMs:2000,persistent:false}`。
+單一請求仍受 2048 bytes 限制：500 格若每格 3 位數會接近上限，實務上常用 1～3 位數並控制長度。`/api/v1/info` 的 `sound` 提供 `{minFrameMs:20,maxFrameMs:100,defaultFrameMs:40,maxLevels:500,maxStartDelayMs:2000,persistent:false}`；2.3.0 起另含 `calibration`（見下節）。
+
+## 聲音同步校正（Calibration，2.3.0）
+
+校正值代表「App 算 sound 包絡時應採用的 Dynamics／Release」，由韌體保存、App 只讀取顯示。它與燈光配色／效果是兩份獨立設定：讀寫校正不會改變目前燈光，也不會寫入 `state_v2`。
+
+`GET /api/v1/calibration`：
+
+```json
+{"apiVersion":1,"dynamics":18,"releaseMs":50,"calibrated":false}
+```
+
+從未設定或已重設時回預設 `dynamics=18`、`releaseMs=50`、`calibrated=false`。
+
+`POST /api/v1/calibration` 可只帶其中一個欄位，未帶的沿用目前值：
+
+```json
+{"dynamics":24,"releaseMs":34}
+```
+
+成功後寫入 NVS，回應 200：
+
+```json
+{"apiVersion":1,"dynamics":24,"releaseMs":34,"calibrated":true}
+```
+
+重設回預設並清除校正標記：
+
+```json
+{"reset":true}
+```
+
+回應 `{"apiVersion":1,"dynamics":18,"releaseMs":50,"calibrated":false}`，同樣立即寫入 NVS。`reset` 必須是唯一欄位且值為 `true`。
+
+| 欄位 | 意義／限制 |
+|---|---|
+| `dynamics` | 包絡對比：語音調 sigmoid 斜率 `k`，音樂調 gamma；整數 0～100，初始 18 |
+| `releaseMs` | 包絡 release 時間，整數 10～200ms；初始 50 |
+| `reset` | `true` 時回到預設且 `calibrated=false`，不可與其他欄位併用 |
+
+未知欄位、錯誤型別、超出範圍、空 body `{}` 或非物件一律回 400 `invalid_argument` 且不改動任何值；NVS 寫入失敗回 503 `storage_failed`，此時 RAM 內校正值也維持原樣。校正值不隨長按 BOOT 恢復暖黃而重設，需明確送 `reset`。
+
+```bash
+curl -s http://192.168.4.1/api/v1/calibration
+curl -s -X POST http://192.168.4.1/api/v1/calibration \
+  -H 'Content-Type: application/json' -d '{"dynamics":24,"releaseMs":34}'
+curl -s -X POST http://192.168.4.1/api/v1/calibration \
+  -H 'Content-Type: application/json' -d '{"reset":true}'
+```
+
+`/api/v1/info` 的 `sound.calibration` 同步提供目前值，例如 `"calibration":{"dynamics":24,"releaseMs":34,"calibrated":true}`。完整量測與調參流程見 [聲音同步校正](sound-sync-calibration.md)；該文件與 `tools/sound_sync_calib.py` 由量測端維護。
 
 ## 保存與預覽
 
@@ -190,7 +244,7 @@ GET 或成功 POST state／save 回傳相同結構：
 | 405 | `method_not_allowed` | Method 錯誤，Allow header 列出允許方法 |
 | 413 | `payload_too_large` | JSON 超過 2048 bytes |
 | 415 | `unsupported_media_type` | Content-Type 不是 application/json |
-| 503 | `storage_failed` | 已套用但立即保存失敗；回完整 state + error，applied=true |
+| 503 | `storage_failed` | state／save：已套用但立即保存失敗，回完整 state + error、applied=true；calibration：未寫入、值不變、applied=false |
 
 一般錯誤：`{"error":{"code":"invalid_argument","message":"pixel index must be an integer in 0..7"},"applied":false}`。
 
@@ -209,6 +263,8 @@ namespace `xlightbox`／key `state_v2` 使用單一 45-byte blob 保存格式標
 可讀 v2（42 bytes）、v3（44 bytes）與 v4（45 bytes）；v2／v3 載入 gamma 1.8，v4 讀取第 16 byte 的 `gammaQ`（25～150，對應 gamma 0.5～3.0）。舊 2.2.3 的 v4 記錄同長度同位移，其第 16 byte（舊 curveStrength，實板為 100）會解讀為 gamma 2.0；舊 Loop 曲線值 5 在五種曲線模型下視為損壞。保存一律寫成 v4，配色、tail、curve、gamma 均可保留。目前 API 不接受 `curveStrength`／`loop`；上述僅為舊 NVS 記錄的相容讀取行為。
 
 僅在 `state_v2` 不存在時讀舊 `state` 64-bit 值，轉為 8 顆同色恆亮，自動保存後完成遷移。保留舊 key，但不再同步；降版會讀舊值而非新版最近配色，舊韌體不能顯示逐顆／呼吸。
+
+聲音同步校正使用同一個 `xlightbox` namespace 的另一個 key `sound_cal`，內容是 11-byte blob：`XCL`、版本 1、`dynamics`、`releaseMs`、`calibrated`（0／1）與前 7 bytes 的 CRC32。它與 `state_v2` 完全分離：不存在或格式／CRC／範圍無效時回預設 18／50／`false`，不會讀取也不會遷移配色狀態；寫入校正同樣不影響 `state_v2`、目前燈光或舊 `state` key。長按 BOOT 的暖黃恢復只重設燈光，校正值保留到明確 POST `reset`。
 
 保存後可恢復配色、模式與參數；未提交 RAM 預覽可能丟失。長按 BOOT 三秒恢復暖黃、40%、整圈同色恆亮並保存。暫存 `sound` 包絡不佔用 NVS：切到 sound 前的效果仍是最後保存值，重新開機不會重播。參考 [Espressif Preferences API](https://docs.espressif.com/projects/arduino-esp32/en/latest/api/preferences.html)。
 

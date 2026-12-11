@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: Xlightbox Local Control API
-  version: 1.1.0
+  version: 1.2.0
   description: >-
     Firmware 2.0.0+. Join the password-protected Xlightbox Wi-Fi first.
     HTTP only; no separate API token. All connected clients can control the lights.
@@ -90,6 +90,54 @@ paths:
         '413': {$ref: '#/components/responses/SizeError'}
         '415': {$ref: '#/components/responses/MediaError'}
         '503': {$ref: '#/components/responses/StorageError'}
+  /api/v1/calibration:
+    get:
+      operationId: getSoundCalibration
+      summary: Read the persistent sound-sync calibration
+      description: >-
+        Returns the envelope parameters the app must use for sound. When never set
+        or after reset, returns the defaults with calibrated=false.
+      responses:
+        '200':
+          description: Current calibration
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Calibration'}
+        '405': {$ref: '#/components/responses/MethodError'}
+    post:
+      operationId: setSoundCalibration
+      summary: Set or reset the persistent sound-sync calibration
+      description: >-
+        Both fields are optional but at least one key is required. A successful set
+        persists to NVS and marks calibrated=true. {"reset":true} restores the defaults
+        with calibrated=false. Unknown keys, wrong types, out-of-range values and empty
+        bodies are rejected atomically; a failed Flash write returns 503 and changes nothing.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/CalibrationUpdate'}
+            examples:
+              set:
+                value: {dynamics: 24, releaseMs: 34}
+              partial:
+                value: {dynamics: 24}
+              reset:
+                value: {reset: true}
+      responses:
+        '200':
+          description: Calibration applied and persisted
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Calibration'}
+        '400': {$ref: '#/components/responses/ArgumentError'}
+        '413': {$ref: '#/components/responses/SizeError'}
+        '415': {$ref: '#/components/responses/MediaError'}
+        '503':
+          description: Flash write failed; the in-RAM calibration is unchanged
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
 components:
   schemas:
     Color:
@@ -157,6 +205,27 @@ components:
             auto enables saving after about 1s of inactivity; now commits before response;
             none disables auto-save for the current global state until a later auto/now/save request.
             For effect.type=sound, save is always forced to none: levels are transient and never persisted.
+    Calibration:
+      type: object
+      additionalProperties: false
+      required: [apiVersion, dynamics, releaseMs, calibrated]
+      properties:
+        apiVersion: {type: integer, enum: [1]}
+        dynamics: {type: integer, minimum: 0, maximum: 100, description: 'Envelope gamma strength the app must use. Initially 18.'}
+        releaseMs: {type: integer, minimum: 10, maximum: 200, description: 'Envelope release time the app must use. Initially 50.'}
+        calibrated: {type: boolean, description: 'True after an explicit set; false after reset or when never set.'}
+    CalibrationUpdate:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      properties:
+        dynamics: {type: integer, minimum: 0, maximum: 100}
+        releaseMs: {type: integer, minimum: 10, maximum: 200}
+        reset: {type: boolean, enum: [true], description: 'Restore defaults with calibrated=false. Must be the only field.'}
+      oneOf:
+        - required: [reset]
+          maxProperties: 1
+        - not: {required: [reset]}
     ErrorDetail:
       type: object
       required: [code, message]
@@ -192,7 +261,7 @@ components:
       required: [apiVersion, firmwareVersion, device, deviceId, ledCount, maxOutput, maxRequestBytes, autoSaveMs, effects, breathe, flow, sound]
       properties:
         apiVersion: {type: integer, enum: [1]}
-        firmwareVersion: {type: string, example: 2.2.2}
+        firmwareVersion: {type: string, example: 2.3.0}
         device: {type: string, enum: [Xlightbox]}
         deviceId: {type: string, description: AP MAC address identifying this device.}
         ledCount: {type: integer, enum: [8]}
@@ -234,7 +303,7 @@ components:
                 default: {type: number, enum: [1.8]}
         sound:
           type: object
-          required: [minFrameMs, maxFrameMs, defaultFrameMs, maxLevels, maxStartDelayMs, persistent]
+          required: [minFrameMs, maxFrameMs, defaultFrameMs, maxLevels, maxStartDelayMs, persistent, calibration]
           properties:
             minFrameMs: {type: integer, enum: [20]}
             maxFrameMs: {type: integer, enum: [100]}
@@ -242,6 +311,14 @@ components:
             maxLevels: {type: integer, enum: [500]}
             maxStartDelayMs: {type: integer, enum: [2000]}
             persistent: {type: boolean, enum: [false], description: 'Sound levels are transient and never written to NVS.'}
+            calibration:
+              type: object
+              required: [dynamics, releaseMs, calibrated]
+              description: 'Added in firmware 2.3.0; the app reads these envelope parameters and displays them read-only.'
+              properties:
+                dynamics: {type: integer, minimum: 0, maximum: 100}
+                releaseMs: {type: integer, minimum: 10, maximum: 200}
+                calibrated: {type: boolean}
   responses:
     State:
       description: Current light configuration and persistence status

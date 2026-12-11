@@ -17,6 +17,19 @@ constexpr size_t kMaxSoundLevels = 500;
 constexpr uint32_t kMinSoundFrameMs = 20, kMaxSoundFrameMs = 100;
 constexpr uint8_t kDefaultSoundFrameMs = 40;
 constexpr uint32_t kMaxSoundStartDelayMs = 2000;
+// Persistent sound-sync calibration: envelope parameters the app must use.
+// Stored under its own NVS key so it never migrates or touches the colour state.
+constexpr uint8_t kMinDynamics = 0, kMaxDynamics = 100, kDefaultDynamics = 18;
+constexpr uint8_t kMinReleaseMs = 10, kMaxReleaseMs = 200, kDefaultReleaseMs = 50;
+struct SoundCalibration {
+  uint8_t dynamics = kDefaultDynamics;
+  uint8_t releaseMs = kDefaultReleaseMs;
+  bool calibrated = false;
+};
+inline bool valid(const SoundCalibration &c) {
+  return c.dynamics >= kMinDynamics && c.dynamics <= kMaxDynamics &&
+         c.releaseMs >= kMinReleaseMs && c.releaseMs <= kMaxReleaseMs;
+}
 struct Color { uint8_t r, g, b; };
 enum class Effect : uint8_t { Static = 0, Breathe = 1, Flow = 2, Sound = 3 };
 enum class Curve : uint8_t { Linear = 0, EaseIn = 1, EaseOut = 2, EaseInOut = 3, Cosine = 4 };
@@ -247,5 +260,31 @@ inline bool decodeLegacy(uint64_t value, State &out) {
   if (!valid(next)) return false;
   out = next;
   return true;
+}
+
+// Sound-sync calibration NVS record: 'X','C','L', version 1, dynamics,
+// releaseMs, calibrated (0/1), CRC32 of the first 7 bytes.
+constexpr size_t kCalibrationSize = 11;
+using CalibrationRecord = std::array<uint8_t, kCalibrationSize>;
+inline CalibrationRecord encodeCalibration(const SoundCalibration &c) {
+  CalibrationRecord bytes{};
+  bytes[0] = 'X'; bytes[1] = 'C'; bytes[2] = 'L'; bytes[3] = 1;
+  bytes[4] = c.dynamics; bytes[5] = c.releaseMs; bytes[6] = c.calibrated ? 1 : 0;
+  write32(&bytes[7], crc32(bytes.data(), 7));
+  return bytes;
+}
+inline bool decodeCalibration(const uint8_t *data, size_t size, SoundCalibration &out) {
+  if (size != kCalibrationSize) return false;
+  if (data[0] != 'X' || data[1] != 'C' || data[2] != 'L' || data[3] != 1) return false;
+  if (data[6] > 1) return false;
+  if (read32(&data[7]) != crc32(data, 7)) return false;
+  SoundCalibration next;
+  next.dynamics = data[4]; next.releaseMs = data[5]; next.calibrated = data[6] == 1;
+  if (!valid(next)) return false;
+  out = next;
+  return true;
+}
+inline bool decodeCalibration(const CalibrationRecord &bytes, SoundCalibration &out) {
+  return decodeCalibration(bytes.data(), bytes.size(), out);
 }
 } // namespace light

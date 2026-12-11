@@ -210,4 +210,40 @@ inline const char *parseUpdate(JsonVariantConst root, const State &current,
   out = next; save = nextSave;
   return nullptr;
 }
+// Persistent sound-sync calibration. A successful set marks it calibrated; an
+// explicit {"reset":true} restores the defaults with calibrated=false.
+inline const char *parseCalibration(JsonVariantConst root, const SoundCalibration &current,
+                                    SoundCalibration &out) {
+  if (!root.is<JsonObjectConst>()) return "body must be a JSON object";
+  const JsonObjectConst object = root.as<JsonObjectConst>();
+  if (object.size() == 0) return "body must contain at least one field";
+  for (JsonPairConst pair : object) {
+    const char *key = pair.key().c_str();
+    if (pair.key().size() != std::strlen(key)) return "invalid calibration field name";
+    if (std::strcmp(key, "dynamics") && std::strcmp(key, "releaseMs") && std::strcmp(key, "reset"))
+      return "unknown calibration field";
+  }
+  if (object.containsKey("reset")) {
+    if (!object["reset"].is<bool>() || !object["reset"].as<bool>()) return "reset must be true";
+    if (object.size() != 1) return "reset cannot be combined with other fields";
+    out = SoundCalibration{};
+    return nullptr;
+  }
+  SoundCalibration next = current;
+  if (object.containsKey("dynamics")) {
+    if (!object["dynamics"].is<unsigned>() || object["dynamics"].as<unsigned>() > kMaxDynamics)
+      return "dynamics must be an integer in 0..100";
+    next.dynamics = uint8_t(object["dynamics"].as<unsigned>());
+  }
+  if (object.containsKey("releaseMs")) {
+    if (!object["releaseMs"].is<unsigned>() || object["releaseMs"].as<unsigned>() < kMinReleaseMs ||
+        object["releaseMs"].as<unsigned>() > kMaxReleaseMs)
+      return "releaseMs must be an integer in 10..200";
+    next.releaseMs = uint8_t(object["releaseMs"].as<unsigned>());
+  }
+  next.calibrated = true;
+  if (!valid(next)) return "invalid calibration";
+  out = next;
+  return nullptr;
+}
 } // namespace light

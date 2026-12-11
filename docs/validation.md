@@ -142,6 +142,24 @@ $env:PLATFORMIO_BUILD_DIR = Join-Path (Get-Location) '.pio\api-build'
 | 中途斷線／缺片／亂序／超長 | 未完成 request 不套用；重連可正常 get |
 | 長時間雙無線壓力 | 至少 30 分鐘，記錄 freeHeap、重啟、延遲、失敗率及供電溫升 |
 
+## 2026-12-11 聲音同步校正（韌體 2.3.0）
+
+主機編譯與共用模型測試通過；**尚未燒錄實板**，也未在裝置上呼叫校正 HTTP 端點，因此不宣稱實板行為。
+
+| 項目 | 結果 |
+|---|---|
+| ESP32-C3 PlatformIO 編譯 | 通過；`./.venv/bin/pio run` |
+| Flash／RAM 用量 | 1,011,096 / 1,310,720 bytes（77.1%）；51,036 / 327,680 bytes（15.6%） |
+| 韌體版本字串 | 通過；`strings` 讀到 `"firmwareVersion":"2.3.0"` 及 `2.3.0` |
+| 韌體 SHA-256 | `79345fe65e145d592c220ba4e0483f7d3c846aece65d9a7544f33e48e8250fbf` |
+| 校正模型原生測試 | 通過；預設 18／50、設定／部分更新／`reset`、24 組無效請求拒絕、NVS 編解碼、89 組損壞／越界拒絕 |
+| 既有燈光／BLE 原生測試 | 通過；以系統 `c++` 編譯 `tests/test_light.cpp` 與 `tests/test_ble.cpp` |
+| `scripts/test_native.py` | 未執行；環境缺少 `ziglang`，未安裝額外套件，改以系統編譯器跑同一份測試 |
+| OpenAPI | YAML 解析與路徑／schema 檢查通過；未執行 `openapi-spec-validator` |
+| 實板 GET／POST／重啟保留校正 | 尚未執行；燒錄後需連上裝置 Wi-Fi 驗收 |
+
+燒錄後可用 `curl` 依序檢查 GET、POST 與斷電重開後的保留情形；命令範例見 [API 文件](api.md#聲音同步校正calibration230)。
+
 ## 完整手動驗收表
 
 已確認的項目與證據見上節；本表仍保留所有重測步驟，未列於上節者尚未完成實板驗證。

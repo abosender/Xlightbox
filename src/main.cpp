@@ -14,6 +14,8 @@
 namespace {
 using LightState = light::State;
 LightState state, savedState;
+light::SoundCalibration calibration;
+constexpr const char *kCalibrationKey = "sound_cal";
 static_assert(config::kLedCount == light::kCount, "Model and hardware LED counts must match");
 Adafruit_NeoPixel pixels(config::kLedCount, config::kLedPin, NEO_GRB + NEO_KHZ800);
 Preferences preferences;
@@ -23,6 +25,7 @@ const IPAddress apIp(192, 168, 4, 1), netmask(255, 255, 255, 0);
 bool storageReady = false, storageOk = false, networkReady = false;
 bool dirty = false, resetArmed = false, buttonDown = false, hasSavedState = false;
 bool autoSaveEnabled = true;
+bool readApiBody(JsonDocument &document, bool optional = false);
 uint32_t revision = 0, effectPhaseMs = 0, effectTick = 0, lastFrame = 0;
 uint32_t changedAt = 0, lastSaveAttempt = 0, lastNetworkAttempt = 0, buttonAt = 0;
 
@@ -72,6 +75,11 @@ bool saveState() {
   storageOk = preferences.putBytes("state_v2", value.data(), value.size()) == value.size();
   if (storageOk) { savedState = state; hasSavedState = true; dirty = false; }
   return storageOk;
+}
+bool saveCalibration(const light::SoundCalibration &value) {
+  if (!storageReady) return false;
+  const light::CalibrationRecord record = light::encodeCalibration(value);
+  return preferences.putBytes(kCalibrationKey, record.data(), record.size()) == record.size();
 }
 void noCache() {
   server.sendHeader("Cache-Control", "no-store, max-age=0");
@@ -176,7 +184,7 @@ void fillState(JsonObject document, int code = 200) {
   }
 }
 void fillInfo(JsonObject document) {
-  document["apiVersion"] = 1; document["firmwareVersion"] = "2.2.3";
+  document["apiVersion"] = 1; document["firmwareVersion"] = "2.3.0";
   document["device"] = "Xlightbox"; document["deviceId"] = WiFi.softAPmacAddress();
   document["ledCount"] = light::kCount; document["maxOutput"] = config::kMaxOutput;
   document["maxRequestBytes"] = 2048; document["autoSaveMs"] = config::kAutoSaveMs;
@@ -197,6 +205,10 @@ void fillInfo(JsonObject document) {
   sound["maxLevels"] = light::kMaxSoundLevels;
   sound["maxStartDelayMs"] = light::kMaxSoundStartDelayMs;
   sound["persistent"] = false;
+  JsonObject soundCal = sound.createNestedObject("calibration");
+  soundCal["dynamics"] = calibration.dynamics;
+  soundCal["releaseMs"] = calibration.releaseMs;
+  soundCal["calibrated"] = calibration.calibrated;
   JsonArray curves = document.createNestedArray("curves");
   curves.add("linear"); curves.add("easeIn"); curves.add("easeOut");
   curves.add("easeInOut"); curves.add("cosine");
@@ -216,6 +228,34 @@ void apiInfo() {
   DynamicJsonDocument document(2048);
   fillInfo(document.to<JsonObject>());
   sendJson(document);
+}
+void fillCalibration(JsonObject document) {
+  document["apiVersion"] = 1;
+  document["dynamics"] = calibration.dynamics;
+  document["releaseMs"] = calibration.releaseMs;
+  document["calibrated"] = calibration.calibrated;
+}
+void apiCalibration() {
+  StaticJsonDocument<192> document;
+  fillCalibration(document.to<JsonObject>());
+  sendJson(document);
+}
+void updateCalibration() {
+  if (server.header("Content-Length").toInt() == 0) {
+    apiError(400, "invalid_argument", "body must contain at least one field");
+    return;
+  }
+  DynamicJsonDocument document(512);
+  if (!readApiBody(document)) return;
+  light::SoundCalibration next;
+  const char *error = light::parseCalibration(document.as<JsonVariantConst>(), calibration, next);
+  if (error) { apiError(400, "invalid_argument", error); return; }
+  if (!saveCalibration(next)) {
+    apiError(503, "storage_failed", "Calibration not saved: Flash write failed");
+    return;
+  }
+  calibration = next;
+  apiCalibration();
 }
 void processBle() {
   const lightble::Assembly* request = lightble::poll();
@@ -252,7 +292,7 @@ void processBle() {
   String serialized; serializeJson(output, serialized);
   lightble::respond(serialized.c_str(), serialized.length());
 }
-bool readApiBody(JsonDocument &document, bool optional = false) {
+bool readApiBody(JsonDocument &document, bool optional) {
   const String body = server.arg("plain");
   if (!server.header("Transfer-Encoding").isEmpty()) {
     apiError(400, "invalid_argument", "Use Content-Length; chunked requests are unsupported"); return false;
@@ -326,6 +366,11 @@ void configureRoutes() {
   });
   server.on("/api/v1/save", HTTP_ANY, []() {
     if (server.method() == HTTP_POST) apiSave(); else wrongMethod("POST");
+  });
+  server.on("/api/v1/calibration", HTTP_ANY, []() {
+    if (server.method() == HTTP_GET) apiCalibration();
+    else if (server.method() == HTTP_POST) updateCalibration();
+    else wrongMethod("GET, POST");
   });
   server.on("/favicon.ico", HTTP_GET, []() { server.send(204); });
   // Return a redirect, NOT the OS's internet-success response.
@@ -404,7 +449,7 @@ void checkSerialStatus() {
            apConfig.ap.beacon_interval, int(powerResult), int(txPower),
            apAddress.c_str(), apMac.c_str());
   Serial.println(response);
-  Serial.printf("{\"firmwareVersion\":\"2.2.3\",\"bleReady\":%s,\"bleConnected\":%s,\"bleEncrypted\":%s}\n",
+  Serial.printf("{\"firmwareVersion\":\"2.3.0\",\"bleReady\":%s,\"bleConnected\":%s,\"bleEncrypted\":%s}\n",
                 lightble::ready() ? "true" : "false", lightble::connected() ? "true" : "false",
                 lightble::encrypted() ? "true" : "false");
 }
@@ -430,6 +475,14 @@ void setup() {
       }
     } else {
       light::decodeLegacy(preferences.getULong64("state", 0), state);
+    }
+    const size_t calibrationLength = preferences.getBytesLength(kCalibrationKey);
+    uint8_t calibrationBytes[light::kCalibrationSize]{};
+    light::SoundCalibration storedCalibration;
+    if (calibrationLength == light::kCalibrationSize &&
+        preferences.getBytes(kCalibrationKey, calibrationBytes, calibrationLength) == calibrationLength &&
+        light::decodeCalibration(calibrationBytes, calibrationLength, storedCalibration)) {
+      calibration = storedCalibration;
     }
   }
   effectTick = millis();

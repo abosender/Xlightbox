@@ -24,6 +24,25 @@ static void reject(const char *body, const State &current) {
   assert(error);
   assert(equal(result, current) && policy == SavePolicy::None);
 }
+static SoundCalibration updateCalibration(const char *body, const SoundCalibration &current) {
+  DynamicJsonDocument document(512);
+  assert(!parseBody(body, std::strlen(body), document));
+  SoundCalibration result;
+  const char *error = parseCalibration(document.as<JsonVariantConst>(), current, result);
+  if (error) std::fprintf(stderr, "%s: %s\n", body, error);
+  assert(!error);
+  return result;
+}
+static void rejectCalibration(const char *body, const SoundCalibration &current) {
+  DynamicJsonDocument document(512);
+  SoundCalibration result = current;
+  const char *error = parseBody(body, std::strlen(body), document);
+  if (!error) error = parseCalibration(document.as<JsonVariantConst>(), current, result);
+  if (!error) std::fprintf(stderr, "Unexpectedly accepted calibration: %s\n", body);
+  assert(error);
+  assert(result.dynamics == current.dynamics && result.releaseMs == current.releaseMs &&
+         result.calibrated == current.calibrated);
+}
 int main() {
   State defaults;
   assert(valid(defaults) && uniform(defaults) && defaults.brightness == 40 && defaults.on);
@@ -110,6 +129,54 @@ int main() {
   State afterSound = update(R"({"effect":{"type":"static"}})", sound);
   assert(afterSound.effect == Effect::Static && afterSound.persistEffect == Effect::Static);
   std::puts("PASS: sound envelope parse, frame boundaries, mapping, 8-LED sync, startDelay, not persisted");
+
+  // Persistent sound-sync calibration: envelope parameters shared with the app.
+  SoundCalibration calibration;
+  assert(valid(calibration) && calibration.dynamics == kDefaultDynamics &&
+         calibration.releaseMs == kDefaultReleaseMs && !calibration.calibrated);
+  SoundCalibration calibrated = updateCalibration(R"({"dynamics":24,"releaseMs":34})", calibration);
+  assert(calibrated.dynamics == 24 && calibrated.releaseMs == 34 && calibrated.calibrated);
+  calibrated = updateCalibration(R"({"dynamics":0,"releaseMs":10})", calibrated);
+  assert(calibrated.dynamics == 0 && calibrated.releaseMs == 10 && calibrated.calibrated);
+  calibrated = updateCalibration(R"({"dynamics":100,"releaseMs":200})", calibrated);
+  assert(calibrated.dynamics == 100 && calibrated.releaseMs == 200 && calibrated.calibrated);
+  SoundCalibration partial = updateCalibration(R"({"dynamics":42})", calibrated);
+  assert(partial.dynamics == 42 && partial.releaseMs == 200 && partial.calibrated);
+  SoundCalibration reset = updateCalibration(R"({"reset":true})", partial);
+  assert(reset.dynamics == kDefaultDynamics && reset.releaseMs == kDefaultReleaseMs && !reset.calibrated);
+  const char *invalidCalibration[] = {
+    "", "{", "null", "[]", "{}", R"({"dynamics":-1})", R"({"dynamics":101})",
+    R"({"dynamics":1.5})", R"({"dynamics":"24"})", R"({"dynamics":true})", R"({"dynamics":null})",
+    R"({"releaseMs":9})", R"({"releaseMs":201})", R"({"releaseMs":34.5})",
+    R"({"releaseMs":"34"})", R"({"releaseMs":true})", R"({"releaseMs":null})",
+    R"({"unknown":1})", R"({"reset":false})", R"({"reset":1})", R"({"reset":null})",
+    R"({"reset":true,"dynamics":24})", R"({"dynamics":24,"extra":true})",
+    R"({"dynamics":24}garbage)"
+  };
+  for (const char *json : invalidCalibration) rejectCalibration(json, calibrated);
+  SoundCalibration reloadedCalibration;
+  assert(decodeCalibration(encodeCalibration(calibrated), reloadedCalibration) &&
+         reloadedCalibration.dynamics == calibrated.dynamics &&
+         reloadedCalibration.releaseMs == calibrated.releaseMs &&
+         reloadedCalibration.calibrated);
+  assert(decodeCalibration(encodeCalibration(reset), reloadedCalibration) &&
+         reloadedCalibration.dynamics == kDefaultDynamics &&
+         reloadedCalibration.releaseMs == kDefaultReleaseMs && !reloadedCalibration.calibrated);
+  const CalibrationRecord goodCalibration = encodeCalibration(calibrated);
+  for (size_t i = 0; i < goodCalibration.size(); ++i) {
+    for (int bit = 0; bit < 8; ++bit) {
+      CalibrationRecord corrupt = goodCalibration; corrupt[i] ^= uint8_t(1 << bit);
+      SoundCalibration untouched;
+      assert(!decodeCalibration(corrupt, untouched));
+    }
+  }
+  CalibrationRecord rangeCalibration = goodCalibration;
+  rangeCalibration[4] = 101; // dynamics out of range with a valid CRC
+  write32(&rangeCalibration[7], crc32(rangeCalibration.data(), 7));
+  assert(!decodeCalibration(rangeCalibration, reloadedCalibration));
+  std::printf("PASS: calibration defaults, set/reset, %zu invalid rejected, NVS round trip, %zu corruptions\n",
+              sizeof(invalidCalibration) / sizeof(*invalidCalibration),
+              goodCalibration.size() * 8 + 1);
 
   const char *invalid[] = {
     "", "{", "null", "[]", "{}", "{\"on\":true}garbage", "{\"on\":true} {}",

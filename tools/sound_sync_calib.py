@@ -61,6 +61,7 @@ DEFAULT_BASE_URL = "http://192.168.4.1"
 DEFAULT_ADB_SERIAL = "3be7a082"
 BOARD_PATH_STATE = "/api/v1/state"
 BOARD_PATH_INFO = "/api/v1/info"
+BOARD_PATH_CALIBRATION = "/api/v1/calibration"
 
 APP_PACKAGE = "com.xlightbox.control"
 APP_TEST_WAV = ("/home/abo/Music/led/XlightboxApp/app/src/main/assets/music/test_song.wav")
@@ -69,6 +70,8 @@ EXIT_OK = 0
 EXIT_SIGNAL = 2
 EXIT_ANALYSIS = 3
 EXIT_TRANSPORT = 4
+EXIT_CALIB_UNSUPPORTED = 5   # firmware < 2.3.0: /api/v1/calibration is 404
+EXIT_APPLY_MISMATCH = 6     # POST accepted but the GET read-back disagrees
 
 
 # --------------------------------------------------------------------------
@@ -94,9 +97,49 @@ class BoardError(ToolError):
     exit_code = EXIT_TRANSPORT
 
 
-def _retry_hint(args: argparse.Namespace) -> str:
+class BoardHttpError(BoardError):
+    """The board answered, but with an HTTP error status."""
+
+    def __init__(self, message: str, status: int):
+        super().__init__(message)
+        self.status = status
+
+
+class CalibrationUnsupported(BoardError):
+    """GET/POST /api/v1/calibration is 404: firmware older than 2.3.0."""
+
+    exit_code = EXIT_CALIB_UNSUPPORTED
+
+
+class ApplyMismatch(ToolError):
+    """The POSTed calibration was accepted but the read-back disagrees."""
+
+    exit_code = EXIT_APPLY_MISMATCH
+
+    def __init__(self, message: str, result: Optional[dict] = None):
+        super().__init__(message)
+        self.result = result
+
+
+def _retry_hint(args: argparse.Namespace, unsupported: bool = False) -> str:
     """Exact commands to retry, both transports, same mode."""
     mode = args.mode or "pulse"
+    if unsupported:
+        wanted = []
+        if getattr(args, "dynamics", None) is not None:
+            wanted.append("--dynamics {}".format(args.dynamics))
+        if getattr(args, "release", None) is not None:
+            wanted.append("--release {}".format(args.release))
+        if getattr(args, "reset", False):
+            wanted += ["--reset"]
+        values = " ".join(wanted) or "--dynamics N --release N"
+        return "\n".join([
+            "  this board cannot store calibration; nothing was changed.",
+            "  once 2.3.0+ is flashed:",
+            "    python3 tools/sound_sync_calib.py {} --adb {} {}".format(
+                mode, args.adb or DEFAULT_ADB_SERIAL, values),
+            "  the app's Sound panel shows the stored values read-only either way.",
+        ])
     out = args.out or "dist/calib"
     wav = args.wav or APP_TEST_WAV
     base = [
@@ -107,7 +150,14 @@ def _retry_hint(args: argparse.Namespace) -> str:
             mode, args.adb or DEFAULT_ADB_SERIAL
         ),
     ]
-    if args.roi is None:
+    if mode == "apply":
+        base.append("  at least one action is required:")
+        base.append(
+            "    python3 tools/sound_sync_calib.py apply --adb {} --dynamics 24 --release 34".format(
+                args.adb or DEFAULT_ADB_SERIAL))
+        base.append("    python3 tools/sound_sync_calib.py apply --adb {} --reset".format(
+            args.adb or DEFAULT_ADB_SERIAL))
+    elif args.roi is None:
         base.append("  pin the LED area once you can see the ring:")
         base.append(
             "    python3 tools/sound_sync_calib.py {} --adb {} --roi 240,180,160,120".format(
@@ -194,6 +244,7 @@ class BoardReply:
     t_after: float
     rtt_ms: float
     t_mid: float
+    status: int = 0
 
 
 class Board:
@@ -272,8 +323,9 @@ class Board:
                 raw = resp.read()
         except urllib.error.HTTPError as exc:
             detail = exc.read().decode("utf-8", "replace")
-            raise BoardError(
-                "board rejected {} {} (HTTP {}): {}".format(method, path, exc.code, detail[:300])
+            raise BoardHttpError(
+                "board rejected {} {} (HTTP {}): {}".format(method, path, exc.code, detail[:300]),
+                exc.code,
             )
         except (urllib.error.URLError, OSError) as exc:
             reason = getattr(exc, "reason", exc)
@@ -282,7 +334,7 @@ class Board:
                 "(SSID Xlightbox, password 12345678)?".format(url, reason)
             )
         t_after = time.perf_counter()
-        return self._parse(raw, t_before, t_after, url)
+        return self._parse(raw, t_before, t_after, url, status=200)
 
     def _request_adb(self, method: str, path: str, payload: Optional[bytes]) -> BoardReply:
         url = self.base_url + path
@@ -296,6 +348,7 @@ class Board:
                 "--data-binary",
                 "@-",
             ]
+        parts += ["-w", "'\\n%{http_code}'"]
         parts.append("'{}'".format(url))
         remote = " ".join(parts)
         cmd = ["adb", "-s", self.serial, "shell", remote]
@@ -322,9 +375,19 @@ class Board:
                 "adb shell curl failed (exit {}): {}\nThe phone must be on the "
                 "Xlightbox AP for 192.168.4.1 to answer.".format(proc.returncode, err[:300])
             )
-        return self._parse(out.encode("utf-8"), t_before, t_after, url)
+        # `-w '\n%{http_code}'` appends the status on its own last line
+        body, _, status_text = out.rpartition("\n")
+        status = int(status_text.strip()) if status_text.strip().isdigit() else 0
+        if status >= 400:
+            raise BoardHttpError(
+                "board rejected {} {} (HTTP {}): {}".format(method, path, status, body[:300]),
+                status,
+            )
+        return self._parse(body.encode("utf-8"), t_before, t_after, url, status=status)
 
-    def _parse(self, raw: bytes, t_before: float, t_after: float, url: str) -> BoardReply:
+    def _parse(
+        self, raw: bytes, t_before: float, t_after: float, url: str, status: int = 0
+    ) -> BoardReply:
         text = raw.decode("utf-8", "replace")
         start = text.find("{")
         end = text.rfind("}")
@@ -340,6 +403,7 @@ class Board:
             t_after=t_after,
             rtt_ms=(t_after - t_before) * 1000.0,
             t_mid=0.5 * (t_before + t_after),
+            status=status,
         )
 
     # -- helpers --------------------------------------------------------
@@ -381,6 +445,43 @@ class Board:
             "save": "none",
         }
         return self.request("POST", BOARD_PATH_STATE, body)
+
+    # -- calibration (firmware >= 2.3.0) --------------------------------
+
+    def get_calibration(self) -> dict:
+        """GET /api/v1/calibration; 404 means firmware < 2.3.0."""
+        try:
+            return self.request("GET", BOARD_PATH_CALIBRATION).json
+        except BoardHttpError as exc:
+            if exc.status == 404:
+                raise CalibrationUnsupported(_calib_unsupported_msg(self))
+            raise
+
+    def post_calibration(self, body: dict) -> dict:
+        try:
+            return self.request("POST", BOARD_PATH_CALIBRATION, body).json
+        except BoardHttpError as exc:
+            if exc.status == 404:
+                raise CalibrationUnsupported(_calib_unsupported_msg(self))
+            if exc.status == 400:
+                raise ToolError(
+                    "board rejected the calibration body {}: {}".format(
+                        json.dumps(body), str(exc)[:300]
+                    )
+                )
+            raise
+
+
+def _calib_unsupported_msg(board: "Board") -> str:
+    fw = (board.info or {}).get("firmwareVersion") or "unknown"
+    return (
+        "board firmware {} is older than 2.3.0: {} returns 404, so calibration "
+        "cannot be read or written. Nothing was applied.\n"
+        "Flash 2.3.0+ (the build that carries the sound calibration API), or set "
+        "Dynamics/Release by hand in the app's Sound panel.".format(
+            fw, BOARD_PATH_CALIBRATION
+        )
+    )
 
 
 # --------------------------------------------------------------------------
@@ -905,6 +1006,345 @@ def pick_peak(lags: np.ndarray, rs: np.ndarray, exclude_ms: float) -> dict:
     }
 
 
+# --------------------------------------------------------------------------
+# recommendations: turn the measurements into settings
+# --------------------------------------------------------------------------
+# Thresholds live here and are repeated in docs/sound-sync-calibration.md
+# ("怎麼把量測變成設定"); change both together.
+#
+# Signal quality gate: below these numbers the envelope is not trustworthy and
+# the tool refuses to suggest Dynamics/Release at all.
+REC_R_GATE = 0.90        # Pearson r must be at least this
+REC_MIN_FRAMES = 20      # usable envelope frames in the recording
+# Dynamics: observed-vs-commanded contrast, see _contrast_metrics().
+REC_SLOPE_LOW = 0.80     # flatter than this -> raise Dynamics
+REC_SLOPE_HIGH = 1.25    # steeper than this -> lower Dynamics
+REC_DYN_STEP_MAX = 20    # one run moves Dynamics by at most this
+# Release: observed/commanded 90%->20% fall time (decay_ratio).
+REC_DECAY_LOW = 0.85     # inside 0.85..1.18 the Release is "close enough"
+REC_DECAY_HIGH = 1.18
+REC_DECAY_IQR_MAX = 0.35 # pulse-to-pulse spread above this -> do not touch Release
+REC_RELEASE_STEP_MAX_MS = 40   # never move Release by more than this in one run
+# Audio vs light offset tolerance: one camera frame is 16.7 ms at 60 fps,
+# 33 ms at 30 fps; 20 ms is the "cannot tell apart" band.
+REC_OFFSET_TOL_MS = 20.0
+
+REC_DR_NOTE = "Dynamics／Release 只影響包絡形狀，不會修正音訊時序；時序看 pulse／av"
+
+
+def _forward_cross(t_ms: np.ndarray, y: np.ndarray, i0: int, level: float, span: int) -> Optional[float]:
+    """First time after i0 that the (descending) series drops to `level`."""
+    for j in range(i0 + 1, min(len(y), i0 + span + 1)):
+        if y[j] <= level:
+            a, b = float(y[j - 1]), float(y[j])
+            if abs(a - b) < 1e-9:
+                return float(t_ms[j])
+            frac = (a - level) / (a - b)
+            return float(t_ms[j - 1] + clamp(frac, 0.0, 1.0) * (t_ms[j] - t_ms[j - 1]))
+    return None
+
+
+def _fall_span(t_ms: np.ndarray, y: np.ndarray, i0: int, span: int) -> Optional[float]:
+    """90%->20% fall time (ms) of the pulse starting at i0.
+
+    Measured from that series' own peak and a global 5th-percentile floor, so an
+    attenuated series still compares. Returns None when the fall does not
+    complete inside the window: a light that never reaches 20% before the next
+    pulse (heavy trailing) is *unmeasurable*, not "fast", and must not produce a
+    suggestion in either direction.
+    """
+    end = min(len(y), i0 + span)
+    if end - i0 < 6:
+        return None
+    ip = i0 + int(np.argmax(y[i0:end]))
+    peak = float(y[ip])
+    floor = float(np.percentile(y, 5.0))
+    amp = peak - floor
+    if amp < 0.30:
+        return None
+    t90 = _forward_cross(t_ms, y, ip, floor + 0.9 * amp, end - ip - 1)
+    t20 = _forward_cross(t_ms, y, ip, floor + 0.2 * amp, end - ip - 1)
+    if t90 is None or t20 is None:
+        return None
+    return t20 - t90
+
+
+def decay_ratio(
+    t_ms: np.ndarray,
+    cmd01: np.ndarray,
+    obs01: np.ndarray,
+    frame_ms: float,
+    max_span_ms: float = 800.0,
+) -> dict:
+    """Median observed/commanded 90%->20% fall time over the envelope peaks.
+
+    Both series are sampled on the same (camera) timeline so quantisation is
+    shared. ratio > 1 = the light decays slower than commanded (燈拖尾);
+    ratio < 1 = 衰減偏快. Only pulses whose fall completes inside the window are
+    used; fewer than two such pulses means "cannot tell" (ratio None) and the
+    Release is left alone. Falls shorter than 0.6 frame carry no slope.
+    """
+    if len(cmd01) < 8:
+        return {"ratio": None, "samples": 0, "observed_ms": None, "commanded_ms": None}
+    dt = float(np.median(np.diff(t_ms)))
+    span = max(8, int(max_span_ms / max(1e-6, dt)))
+    half = max(8, span // 2)
+    peaks = []
+    for i in range(1, len(cmd01) - 1):
+        if cmd01[i] >= 0.35 and cmd01[i] >= cmd01[i - 1] and cmd01[i] >= cmd01[i + 1]:
+            if peaks and (t_ms[i] - t_ms[peaks[-1]]) < 0.3 * frame_ms:
+                if cmd01[i] > cmd01[peaks[-1]]:
+                    peaks[-1] = i
+                continue
+            peaks.append(i)
+    ratios, dur_cmd, dur_obs = [], [], []
+    for i in peaks:
+        d1 = _fall_span(t_ms, cmd01, i, half)
+        if d1 is None or d1 < 0.6 * frame_ms:
+            continue
+        d2 = _fall_span(t_ms, obs01, i, half)
+        if d2 is None or d2 <= 0.0:
+            continue
+        ratio = d2 / d1
+        if not (0.3 <= ratio <= 3.0):
+            continue
+        ratios.append(ratio)
+        dur_cmd.append(d1)
+        dur_obs.append(d2)
+    if len(ratios) < 2:
+        return {"ratio": None, "samples": len(ratios), "observed_ms": None, "commanded_ms": None}
+    return {
+        "ratio": float(np.median(ratios)),
+        "samples": len(ratios),
+        "observed_ms": float(np.median(dur_obs)),
+        "commanded_ms": float(np.median(dur_cmd)),
+        "ratio_iqr": float(np.percentile(ratios, 75) - np.percentile(ratios, 25)),
+    }
+
+
+def _contrast_metrics(lv: np.ndarray, aligned: np.ndarray) -> dict:
+    """Observed-vs-commanded contrast, both on a 0..100 scale.
+
+    The camera gain is unknown, so the observed series is normalised over its
+    own 2..98 percentile span first (a uniform range scaling is therefore NOT
+    observable - documented limitation). What remains is the shape: the bias of
+    the observed mid-band against the commanded levels. `slope = 1 - bias/50`
+    turns that bias into a slope-like number: 1.00 = the light tracks the
+    envelope linearly, <0.80 = mids sit high (flat/saturated top: raise
+    Dynamics), >1.25 = mids sit low (contrast too strong: lower Dynamics).
+    The plain OLS slope is also returned as `ols_slope` for diagnostics, but it
+    is not used for the decision: it is dominated by the clip's level
+    distribution and regression-to-the-mean.
+    """
+    if np.ptp(lv) < 1e-6:
+        return {"slope": 1.0, "mid_bias_levels": 0.0, "ols_slope": 1.0}
+    lo, hi = float(np.percentile(aligned, 2.0)), float(np.percentile(aligned, 98.0))
+    obs = np.clip(100.0 * (aligned - lo) / max(1e-9, hi - lo), 0.0, 100.0)
+    mid = (lv >= 20.0) & (lv <= 80.0)
+    if mid.sum() < 8:
+        mid = np.ones(lv.shape, dtype=bool)
+    bias = float(np.clip(np.median(obs[mid] - lv[mid]), -25.0, 25.0))
+    slope = float(np.clip(1.0 - bias / 50.0, 0.0, 2.0))
+    return {
+        "slope": slope,
+        "mid_bias_levels": bias,
+        "ols_slope": float(np.polyfit(lv, obs, 1)[0]),
+    }
+
+
+def recommend_envelope(
+    metrics: dict,
+    dynamics: int,
+    release_ms: int,
+    min_contrast: float = 6.0,
+) -> dict:
+    """Map envelope measurements to Dynamics/Release advice.
+
+    Rule 1 (quality gate) runs first and can veto everything: no suggestion is
+    ever derived from a measurement that failed the gate. At most one Release
+    step and one Dynamics step per run, each capped (REC_RELEASE_STEP_MAX_MS,
+    REC_DYN_STEP_MAX).
+    """
+    r = float(metrics.get("r", 0.0))
+    frames = int(metrics.get("frames", 0))
+    contrast = float(metrics.get("contrast", 0.0))
+    reasons = []
+    if r < REC_R_GATE:
+        reasons.append("r={:.2f} < {:.2f}".format(r, REC_R_GATE))
+    if frames < REC_MIN_FRAMES:
+        reasons.append("可用格數 {} < {}".format(frames, REC_MIN_FRAMES))
+    if contrast < min_contrast:
+        reasons.append("ROI 對比 {:.1f}/255 < {:.0f}".format(contrast, min_contrast))
+    gate = {
+        "passed": not reasons,
+        "r": round(r, 4),
+        "frames": frames,
+        "contrast": round(contrast, 2),
+        "min_frames": REC_MIN_FRAMES,
+        "min_r": REC_R_GATE,
+        "reasons": reasons,
+    }
+    if reasons:
+        return {
+            "gate": gate,
+            "items": [],
+            "lines": [
+                "建議：先改善量測（ROI／曝光／遮光），暫不調 Dynamics／Release（{}）".format(
+                    "、".join(reasons)
+                )
+            ],
+            "note": REC_DR_NOTE,
+        }
+
+    items = []
+    lines = []
+    others = []
+
+    slope = metrics.get("contrast_slope")
+    if slope is not None:
+        if slope < REC_SLOPE_LOW:
+            step = int(min(REC_DYN_STEP_MAX, round_half_up((1.0 - slope) * 50.0)))
+            suggested = int(clamp(dynamics + step, 0, 100))
+            if suggested != dynamics:
+                items.append({
+                    "param": "dynamics",
+                    "current": int(dynamics),
+                    "suggested": suggested,
+                    "delta": suggested - int(dynamics),
+                    "reason": "亮度範圍比命令值窄",
+                    "evidence": {"slope": round(slope, 3),
+                                 "mid_bias_levels": round(float(metrics.get("mid_bias_levels", 0.0)), 2)},
+                })
+                lines.append(
+                    "建議：Dynamics {} → {}（觀測對比 slope {:.2f}，亮度範圍比命令值窄）".format(
+                        dynamics, suggested, slope
+                    )
+                )
+            else:
+                others.append("Dynamics 已在上限 {}".format(dynamics))
+        elif slope > REC_SLOPE_HIGH:
+            step = int(min(REC_DYN_STEP_MAX, round_half_up((slope - 1.0) * 50.0)))
+            suggested = int(clamp(dynamics - step, 0, 100))
+            if suggested != dynamics:
+                items.append({
+                    "param": "dynamics",
+                    "current": int(dynamics),
+                    "suggested": suggested,
+                    "delta": suggested - int(dynamics),
+                    "reason": "對比過強，中間亮度被壓暗",
+                    "evidence": {"slope": round(slope, 3),
+                                 "mid_bias_levels": round(float(metrics.get("mid_bias_levels", 0.0)), 2)},
+                })
+                lines.append(
+                    "建議：Dynamics {} → {}（觀測對比 slope {:.2f}，對比過強、中間亮度被壓暗）".format(
+                        dynamics, suggested, slope
+                    )
+                )
+            else:
+                others.append("Dynamics 已在下限 {}".format(dynamics))
+        else:
+            others.append("Dynamics {} 合適（slope {:.2f}，在 {:.2f}–{:.2f} 內）".format(
+                dynamics, slope, REC_SLOPE_LOW, REC_SLOPE_HIGH))
+
+    ratio = metrics.get("decay_ratio")
+    ratio_iqr = metrics.get("decay_ratio_iqr")
+    if ratio is None:
+        others.append("Release 無法判定（可用的完整衰減段 < 2）")
+    elif ratio_iqr is not None and ratio_iqr > REC_DECAY_IQR_MAX:
+        others.append("Release 無法判定（脈衝間衰減不一致 IQR {:.2f} > {:.2f}）".format(
+            ratio_iqr, REC_DECAY_IQR_MAX))
+    elif REC_DECAY_LOW <= ratio <= REC_DECAY_HIGH:
+        others.append("Release {} ms 合適（衰減比 {:.2f}×，在 {:.2f}–{:.2f} 內）".format(
+            release_ms, ratio, REC_DECAY_LOW, REC_DECAY_HIGH))
+    else:
+        correction = 1.0 / ratio  # spec's k: release * k lands on the observed decay
+        raw = release_ms * correction
+        step = int(round_half_up(clamp(raw - release_ms,
+                                       -REC_RELEASE_STEP_MAX_MS, REC_RELEASE_STEP_MAX_MS)))
+        suggested = int(clamp(release_ms + step, 10, 200))
+        if suggested != release_ms:
+            slower = ratio > 1.0
+            reason = "燈拖尾" if slower else "衰減偏快"
+            items.append({
+                "param": "release_ms",
+                "current": int(release_ms),
+                "suggested": suggested,
+                "delta": suggested - int(release_ms),
+                "reason": reason,
+                "evidence": {"decay_ratio": round(ratio, 3),
+                             "correction_k": round(correction, 3),
+                             "samples": int(metrics.get("decay_ratio_samples") or 0)},
+            })
+            capped = abs(raw - release_ms) > REC_RELEASE_STEP_MAX_MS
+            lines.append(
+                "建議：Release {} → {} ms（觀測衰減比命令{} {:.2f}×，{}{}）".format(
+                    release_ms, suggested, "慢" if slower else "快", ratio, reason,
+                    "；單次上限 ±{} ms".format(REC_RELEASE_STEP_MAX_MS) if capped else "",
+                )
+            )
+        else:
+            others.append("Release {} ms 已到邊界".format(release_ms))
+
+    if not lines:
+        lines.append("建議：維持 Dynamics {}、Release {}（量測在容許範圍）".format(dynamics, release_ms))
+    elif others:
+        lines.append("其他：" + "；".join(others))
+
+    return {"gate": gate, "items": items, "lines": lines, "note": REC_DR_NOTE}
+
+
+def recommend_av(
+    metrics: dict,
+    start_delay_ms: int,
+    rtt_ms: Optional[float] = None,
+    transport: str = "http",
+) -> dict:
+    """State whether the offset is fixable by Dynamics/Release (it is not)."""
+    offset = float(metrics.get("offset_ms", 0.0))
+    confidence = metrics.get("confidence", "low")
+    aligned = abs(offset) <= REC_OFFSET_TOL_MS
+    suggested_delay = int(round(clamp(start_delay_ms - offset, 0, 2000)))
+    lines = []
+    if aligned:
+        lines.append(
+            "建議：已對齊（offset {:+.0f} ms，在 ±{:.0f} ms 容許範圍內／相機 1 格量化誤差內）".format(
+                offset, REC_OFFSET_TOL_MS
+            )
+        )
+        lines.append("建議：維持 Dynamics/Release 不動（{}）".format(REC_DR_NOTE))
+        next_action = None
+    else:
+        lines.append(
+            "建議：offset {:+d} ms（{}）；這是時序偏差，調 Dynamics／Release 不會修正".format(
+                int(round(offset)), "燈光較晚" if offset > 0 else "燈光較早"
+            )
+        )
+        step = "把 startDelayMs 由 {} 調到 {}（= {} {} {}）".format(
+            start_delay_ms, suggested_delay, start_delay_ms,
+            "−" if offset > 0 else "+", int(round(abs(offset))),
+        )
+        if transport == "adb":
+            step += ("；adb 傳輸抖動 {}，建議改用 --base-url 再量".format(
+                "RTT {:.0f} ms".format(rtt_ms) if rtt_ms else "未量到"))
+        lines.append("下一步：{}，再用 pulse 複驗時序".format(step))
+        next_action = "adjust_start_delay"
+    if confidence == "low":
+        lines.append("注意：本次相關性偏低（r={:.2f}），先改善量測（音量／麥克風／ROI）再套用".format(
+            float(metrics.get("r", 0.0))))
+    return {
+        "aligned": aligned,
+        "tolerance_ms": REC_OFFSET_TOL_MS,
+        "offset_ms": int(round(offset)),
+        "confidence": confidence,
+        "can_fix_with_dr": False,
+        "next_action": next_action,
+        "start_delay_ms": start_delay_ms,
+        "suggested_start_delay_ms": suggested_delay,
+        "lines": lines,
+        "note": REC_DR_NOTE,
+    }
+
+
 def analyze_envelope(
     cap_t: np.ndarray,
     cap_y: np.ndarray,
@@ -935,6 +1375,20 @@ def analyze_envelope(
     fit = slope * aligned + intercept
     rmse_fit = float(np.sqrt(np.mean((lv - fit) ** 2)))
     rmse_raw = float(np.sqrt(np.mean((lv - aligned) ** 2)))
+    contrast = float(np.percentile(cap_y, 90.0) - np.percentile(cap_y, 10.0))
+    contrast_info = _contrast_metrics(lv, aligned)
+    # decay is measured on the camera timeline (finer than the frame grid), with
+    # the commanded levels interpolated onto the same timestamps
+    cmd_cam = np.interp(cap_t, grid, np.asarray(lv, dtype=float)) / 100.0
+    obs_lo_c = float(np.percentile(cap_y, 5.0))
+    obs_hi_c = float(np.percentile(cap_y, 95.0))
+    obs_cam = np.clip((cap_y - obs_lo_c) / max(1e-9, obs_hi_c - obs_lo_c), 0.0, 1.0)
+    decay = decay_ratio(
+        (cap_t - cap_t[0]) * 1000.0,
+        cmd_cam,
+        obs_cam,
+        float(frame_ms),
+    )
     return {
         "frames": int(len(lv)),
         "r": peak["r"],
@@ -947,6 +1401,15 @@ def analyze_envelope(
         "rmse_raw_levels": rmse_raw,
         "fit_slope": float(slope),
         "fit_intercept": float(intercept),
+        "contrast": contrast,
+        "contrast_slope": contrast_info["slope"],
+        "mid_bias_levels": contrast_info["mid_bias_levels"],
+        "ols_slope": contrast_info["ols_slope"],
+        "decay_ratio": decay["ratio"],
+        "decay_ratio_iqr": decay.get("ratio_iqr"),
+        "decay_ratio_samples": decay["samples"],
+        "decay_observed_ms": decay["observed_ms"],
+        "decay_commanded_ms": decay["commanded_ms"],
         "grid_t": grid,
         "levels": lv,
         "measured_raw": aligned,
@@ -1349,6 +1812,150 @@ def board_summary(board: Board) -> dict:
     }
 
 
+DEFAULT_DYNAMICS = 18
+DEFAULT_RELEASE_MS = 50
+
+
+def resolve_baseline(board: Optional[Board], args: argparse.Namespace) -> dict:
+    """Decide which Dynamics/Release the measurement should use and report.
+
+    Order: explicitly passed --dynamics/--release (an override) > the board's
+    current calibration (GET /api/v1/calibration) > the documented defaults
+    18/50. Boards older than 2.3.0 silently fall through to args/defaults and
+    are flagged with calibration_supported=False, so nobody mistakes an
+    old-firmware default for a stored value.
+    """
+    board_values = None
+    supported = False
+    if board is not None:
+        try:
+            board_values = board.get_calibration()
+            supported = True
+        except CalibrationUnsupported:
+            board_values = None
+    explicit = args.dynamics is not None or args.release is not None
+    if args.dynamics is not None:
+        dynamics, dyn_source = int(args.dynamics), "args"
+    elif board_values is not None and board_values.get("dynamics") is not None:
+        dynamics, dyn_source = int(board_values["dynamics"]), "board"
+    else:
+        dynamics, dyn_source = DEFAULT_DYNAMICS, "defaults"
+    if args.release is not None:
+        release_ms, rel_source = int(args.release), "args"
+    elif board_values is not None and board_values.get("releaseMs") is not None:
+        release_ms, rel_source = int(board_values["releaseMs"]), "board"
+    else:
+        release_ms, rel_source = DEFAULT_RELEASE_MS, "defaults"
+    source = "args" if explicit else ("board" if supported else "defaults")
+    return {
+        "dynamics": dynamics,
+        "release_ms": release_ms,
+        "dynamics_source": dyn_source,
+        "release_source": rel_source,
+        "source": source,
+        "calibration_supported": supported,
+        "board_calibration": board_values,
+    }
+
+
+def apply_calibration(
+    board: Board,
+    dynamics: Optional[int] = None,
+    release_ms: Optional[int] = None,
+    reset: bool = False,
+) -> dict:
+    """GET -> POST -> GET, and verify the read-back. Raises on mismatch."""
+    if reset and (dynamics is not None or release_ms is not None):
+        raise ToolError("--reset cannot be combined with --dynamics/--release")
+    if not reset and dynamics is None and release_ms is None:
+        raise ToolError("nothing to apply: pass --dynamics and/or --release, or --reset")
+    # mirror the firmware's accepted ranges so a bad value never becomes a 400
+    if dynamics is not None and not (0 <= int(dynamics) <= 100):
+        raise ToolError("--dynamics must be 0..100 (got {})".format(dynamics))
+    if release_ms is not None and not (10 <= int(release_ms) <= 200):
+        raise ToolError("--release must be 10..200 ms (got {})".format(release_ms))
+    before = board.get_calibration()
+    body: dict = {"reset": True} if reset else {}
+    if not reset:
+        if dynamics is not None:
+            body["dynamics"] = int(dynamics)
+        if release_ms is not None:
+            body["releaseMs"] = int(release_ms)
+    posted = board.post_calibration(body)
+    after = board.get_calibration()  # spec: read GET again, do not trust the POST echo
+    problems = []
+    if reset:
+        if after.get("calibrated") is not False:
+            problems.append(
+                "calibrated: wanted false, got {!r}".format(after.get("calibrated"))
+            )
+    else:
+        if dynamics is not None and after.get("dynamics") != int(dynamics):
+            problems.append(
+                "dynamics: wanted {}, got {!r}".format(dynamics, after.get("dynamics"))
+            )
+        if release_ms is not None and after.get("releaseMs") != int(release_ms):
+            problems.append(
+                "releaseMs: wanted {}, got {!r}".format(release_ms, after.get("releaseMs"))
+            )
+        if after.get("calibrated") is not True:
+            problems.append(
+                "calibrated: wanted true, got {!r}".format(after.get("calibrated"))
+            )
+    result = {
+        "before": before,
+        "after": after,
+        "posted": body,
+        "post_reply": posted,
+        "requested": {
+            "dynamics": None if dynamics is None else int(dynamics),
+            "release_ms": None if release_ms is None else int(release_ms),
+            "reset": bool(reset),
+        },
+        "matched": not problems,
+        "problems": problems,
+    }
+    if problems:
+        raise ApplyMismatch(
+            "POST was accepted but the GET read-back does not match: {}\n"
+            "before={} after={}".format(
+                "; ".join(problems),
+                json.dumps(before, ensure_ascii=False),
+                json.dumps(after, ensure_ascii=False),
+            ),
+            result,
+        )
+    return result
+
+
+def apply_recommendations(board: Board, recommendation: dict) -> dict:
+    """Push the suggested values; refuse when the quality gate failed.
+
+    Envelope --apply goes through here so the refusal rule is testable without
+    a camera: a failed gate never sends a POST.
+    """
+    gate = recommendation.get("gate") or {}
+    items = {i["param"]: i["suggested"] for i in recommendation.get("items") or []}
+    if not gate.get("passed", False):
+        reasons = "、".join(gate.get("reasons") or []) or "no usable signal"
+        return {
+            "refused": True,
+            "skipped": False,
+            "reason": "--apply refused: quality gate failed ({})".format(reasons),
+        }
+    if not items:
+        return {
+            "refused": False,
+            "skipped": True,
+            "reason": "量測在容許範圍，沒有需要套用的值",
+        }
+    result = apply_calibration(
+        board, dynamics=items.get("dynamics"), release_ms=items.get("release_ms")
+    )
+    result["skipped"] = False
+    return result
+
+
 def parse_roi(text: Optional[str]) -> Optional[Tuple[int, int, int, int]]:
     if not text:
         return None
@@ -1485,9 +2092,20 @@ def resolve_wav(args: argparse.Namespace) -> str:
 def run_envelope(args: argparse.Namespace) -> dict:
     wav_path = resolve_wav(args)
     samples, rate = read_wav(wav_path)
-    levels, frame_ms = music_envelope(samples, rate, args.dynamics, args.release)
-    level_ms = len(levels) * frame_ms
     board = make_board(args)
+    baseline = resolve_baseline(board, args)
+    if args.verbose and baseline["source"] == "args" and baseline["calibration_supported"]:
+        print(
+            "note: --dynamics/--release override the board's stored calibration ({}/{})".format(
+                (baseline["board_calibration"] or {}).get("dynamics"),
+                (baseline["board_calibration"] or {}).get("releaseMs"),
+            ),
+            file=sys.stderr,
+        )
+    levels, frame_ms = music_envelope(
+        samples, rate, baseline["dynamics"], baseline["release_ms"]
+    )
+    level_ms = len(levels) * frame_ms
     cam = CameraRig(index=args.camera, fps=args.fps, exposure=args.exposure, verbose=args.verbose)
     cam.open()
     try:
@@ -1537,6 +2155,11 @@ def run_envelope(args: argparse.Namespace) -> dict:
             start_delay_ms=args.start_delay,
             lag_frames=args.lag_frames,
         )
+        recommendation = recommend_envelope(
+            result, baseline["dynamics"], baseline["release_ms"],
+            min_contrast=args.min_contrast,
+        )
+        applied = apply_recommendations(board, recommendation) if args.apply else None
         out_dir = args.out or "dist/calib"
         os.makedirs(out_dir, exist_ok=True)
         stamp = time.strftime("%Y%m%d-%H%M%S")
@@ -1545,6 +2168,8 @@ def run_envelope(args: argparse.Namespace) -> dict:
         write_envelope_csv(csv_path, reply.t_mid, result, frame_ms)
         write_envelope_png(png_path, reply.t_mid, result, frame_ms)
         public = {k: v for k, v in result.items() if not isinstance(v, np.ndarray)}
+        if applied is not None and applied.get("refused"):
+            public["_exit"] = EXIT_ANALYSIS
         public.update(
             {
                 "mode": "envelope",
@@ -1560,20 +2185,23 @@ def run_envelope(args: argparse.Namespace) -> dict:
                     "fps_requested": args.fps,
                     "exposure": "manual" if cam.exposure_locked else "auto",
                 },
+                "baseline": baseline,
+                "applied": applied,
                 "envelope": {
                     "wav": wav_path,
                     "sample_rate": rate,
                     "duration_s": round(samples.size / float(rate), 3),
                     "levels": len(levels),
                     "frame_ms": frame_ms,
-                    "dynamics": args.dynamics,
-                    "release_ms": args.release,
+                    "dynamics": baseline["dynamics"],
+                    "release_ms": baseline["release_ms"],
                     "start_delay_ms": args.start_delay,
                     "brightness": args.brightness,
                     "level_min": int(min(levels)),
                     "level_max": int(max(levels)),
                 },
                 "timing": {"rtt_ms": round(reply.rtt_ms, 1)},
+                "recommendation": recommendation,
                 "files": {"csv": csv_path, "png": png_path},
             }
         )
@@ -1596,7 +2224,12 @@ def run_av(args: argparse.Namespace) -> dict:
     frame_ms = args.frame_ms
     if wav_path:
         samples, rate = read_wav(wav_path)
-        levels, frame_ms = music_envelope(samples, rate, args.dynamics, args.release)
+        levels, frame_ms = music_envelope(
+            samples,
+            rate,
+            args.dynamics if args.dynamics is not None else DEFAULT_DYNAMICS,
+            args.release if args.release is not None else DEFAULT_RELEASE_MS,
+        )
     elif not args.tap_music:
         raise ToolError("--no-tap needs --wav (the clip the mic should hear)")
 
@@ -1748,13 +2381,12 @@ def run_av(args: argparse.Namespace) -> dict:
                     "rtt_ms": round(reply.rtt_ms, 1) if reply else None,
                     "tap_time_set": t_post is not None,
                 },
-                "recommendation": {
-                    "start_delay_ms": int(round(clamp(args.start_delay - result["offset_ms"], 0, 2000))),
-                    "note": (
-                        "positive offset = light late; subtract it from the sender's "
-                        "startDelayMs (app uses 150 ms)"
-                    ),
-                },
+                "recommendation": recommend_av(
+                    result,
+                    args.start_delay,
+                    rtt_ms=reply.rtt_ms if reply else None,
+                    transport=board.kind if board else "http",
+                ),
             }
         )
         if args.tap_music and dialog_opened and not args.keep_dialog:
@@ -1770,6 +2402,71 @@ def run_av(args: argparse.Namespace) -> dict:
             except Exception:
                 pass
         cam.close()
+
+
+# --------------------------------------------------------------------------
+# mode: apply (push calibration, firmware >= 2.3.0)
+# --------------------------------------------------------------------------
+
+
+def run_apply(args: argparse.Namespace, board: Optional[Board] = None) -> dict:
+    if args.reset and (args.dynamics is not None or args.release is not None):
+        raise ToolError("apply --reset cannot be combined with --dynamics/--release")
+    if not args.reset and args.dynamics is None and args.release is None:
+        raise ToolError(
+            "apply needs at least one action: --dynamics N, --release N, or --reset"
+        )
+    board = board if board is not None else make_board(args)
+    try:
+        result = apply_calibration(board, args.dynamics, args.release, reset=args.reset)
+    except ApplyMismatch as exc:
+        if exc.result:
+            exc.result.update(
+                {"mode": "apply", "transport": board.kind, "board": board_summary(board)}
+            )
+        raise
+    result.update(
+        {"mode": "apply", "transport": board.kind, "board": board_summary(board)}
+    )
+    return result
+
+
+def _json_scalar(value) -> str:
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    return "-" if value is None else str(value)
+
+
+def format_apply(result: dict) -> str:
+    before = result.get("before") or {}
+    after = result.get("after") or {}
+    board = result.get("board") or {}
+    lines = [
+        "mode        : apply (GET/POST {})".format(BOARD_PATH_CALIBRATION),
+        "transport   : {}".format(result.get("transport")),
+        "board       : {} firmware {}".format(board.get("deviceId"), board.get("firmware")),
+        "requested   : {}".format(json.dumps(result.get("posted") or {}, ensure_ascii=False)),
+        "",
+        "param        before     after",
+    ]
+    for key, label in (("dynamics", "dynamics"), ("releaseMs", "releaseMs")):
+        lines.append(
+            "{:<12} {:<10} {:<10}".format(
+                label, _json_scalar(before.get(key)), _json_scalar(after.get(key))
+            )
+        )
+    lines.append(
+        "{:<12} {:<10} {:<10}".format(
+            "calibrated", _json_scalar(before.get("calibrated")),
+            _json_scalar(after.get("calibrated")),
+        )
+    )
+    lines.append("")
+    if result.get("matched"):
+        lines.append("verdict     : read-back matches (GET 驗證通過)")
+    else:
+        lines.append("verdict     : READ-BACK MISMATCH: " + "; ".join(result.get("problems") or []))
+    return "\n".join(lines)
 
 
 # --------------------------------------------------------------------------
@@ -1897,6 +2594,295 @@ def selftest_av(rng: np.random.Generator) -> dict:
             "prominence": round(res["prominence"], 3), "confidence": res["confidence"]}
 
 
+def selftest_recommend_act() -> dict:
+    """Case (a): slope 0.6 / decay 1.4 must raise Dynamics and shorten Release."""
+    metrics = {
+        "r": 0.97,
+        "frames": 334,
+        "contrast": 42.0,
+        "contrast_slope": 0.60,
+        "mid_bias_levels": 20.0,
+        "decay_ratio": 1.40,
+        "decay_ratio_iqr": 0.10,
+        "decay_ratio_samples": 12,
+    }
+    rec = recommend_envelope(metrics, dynamics=18, release_ms=50)
+    assert rec["gate"]["passed"], rec["gate"]
+    items = {i["param"]: i for i in rec["items"]}
+    assert "dynamics" in items and items["dynamics"]["suggested"] > 18, rec["items"]
+    assert "release_ms" in items, rec["items"]
+    # decay 1.40 -> correction k = 1/1.40 -> 50 / 1.40 = 35.7 -> 36 ms
+    assert abs(items["release_ms"]["suggested"] - round(50 / 1.40)) <= 1, items["release_ms"]
+    assert any("Dynamics 18 →" in line for line in rec["lines"]), rec["lines"]
+    assert any("Release 50 →" in line for line in rec["lines"]), rec["lines"]
+    # caps: one step only, Dynamics by <= 20, Release by <= 40 ms
+    assert abs(items["dynamics"]["delta"]) <= REC_DYN_STEP_MAX, items["dynamics"]
+    assert abs(items["release_ms"]["delta"]) <= REC_RELEASE_STEP_MAX_MS, items["release_ms"]
+    # json round-trip must work (numpy-free)
+    json.dumps(rec)
+    return {
+        "dynamics": "{}→{}".format(items["dynamics"]["current"], items["dynamics"]["suggested"]),
+        "release": "{}→{}".format(items["release_ms"]["current"], items["release_ms"]["suggested"]),
+        "lines": rec["lines"],
+    }
+
+
+def selftest_recommend_gate() -> dict:
+    """Case (b): low correlation must produce no D/R suggestion at all."""
+    metrics = {"r": 0.41, "frames": 60, "contrast": 3.0,
+               "contrast_slope": 0.55, "decay_ratio": 1.9, "decay_ratio_iqr": 0.05}
+    rec = recommend_envelope(metrics, dynamics=18, release_ms=50)
+    assert not rec["gate"]["passed"], rec["gate"]
+    assert rec["items"] == [], rec["items"]
+    assert len(rec["lines"]) == 1 and "先改善量測" in rec["lines"][0], rec["lines"]
+    assert "→" not in rec["lines"][0], rec["lines"]  # no fabricated numbers
+    # a flat ROI (no contrast) must also be vetoed even with a good r
+    rec2 = recommend_envelope(
+        {"r": 0.99, "frames": 100, "contrast": 2.0, "contrast_slope": 0.5}, 18, 50, min_contrast=6.0
+    )
+    assert not rec2["gate"]["passed"] and not rec2["items"], rec2
+    return {"gate": rec["gate"]["reasons"], "line": rec["lines"][0],
+            "flat_roi_gate": rec2["gate"]["reasons"]}
+
+
+def selftest_recommend_av() -> dict:
+    """Case (c): offset tolerance and the "D/R cannot fix timing" statement."""
+    near = recommend_av({"offset_ms": 12.0, "r": 0.93, "confidence": "high"}, 150, 30.0, "http")
+    assert near["aligned"] is True and near["can_fix_with_dr"] is False, near
+    assert any("已對齊" in line for line in near["lines"]), near["lines"]
+    far = recommend_av({"offset_ms": 84.0, "r": 0.91, "confidence": "high"}, 150, 156.0, "adb")
+    assert far["aligned"] is False and far["next_action"] == "adjust_start_delay", far
+    assert far["suggested_start_delay_ms"] == 66, far
+    assert any("不會修正" in line for line in far["lines"]), far["lines"]
+    assert any("startDelayMs" in line for line in far["lines"]), far["lines"]
+    json.dumps(far)
+    return {"near": near["lines"][0], "far": far["lines"][:2],
+            "suggested_start_delay_ms": far["suggested_start_delay_ms"]}
+
+
+def selftest_recommend_pipeline(rng: np.random.Generator) -> dict:
+    """A linear synthetic chain must come out "維持" - no false positives."""
+    rate = 24000
+    t_audio = np.arange(int(rate * 4.0)) / rate
+    env = 0.3 + 0.7 * np.abs(np.sin(2 * np.pi * 1.1 * t_audio))
+    samples = (env * 0.5 * np.sin(2 * np.pi * 180.0 * t_audio)).astype(np.float32)
+    levels, frame_ms = music_envelope(samples, rate, 18, 50)
+    apply_t = 0.2
+    cam_t = np.arange(-0.1, 5.0, 1.0 / 60.0) + apply_t
+
+    def held(t_query):
+        idx = np.floor((t_query - apply_t) * 1000.0 / frame_ms).astype(int)
+        out = np.zeros(t_query.size)
+        inside = (idx >= 0) & (idx < len(levels))
+        out[inside] = np.asarray(levels, dtype=float)[idx[inside]]
+        return out
+
+    y = 20.0 + 0.8 * held(cam_t) + rng.normal(0.0, 1.0, cam_t.size)
+    res = analyze_envelope(cam_t, y, levels, frame_ms, apply_t, 0, lag_frames=10)
+    rec = recommend_envelope(res, 18, 50)
+    assert rec["gate"]["passed"], rec["gate"]["reasons"]
+    assert rec["items"] == [], rec["items"]
+    assert "維持" in rec["lines"][0], rec["lines"]
+    # a mid-band-inflated response must be reported as flatter than commanded,
+    # i.e. raise Dynamics
+    lv = np.asarray(levels, dtype=float)
+    shaped = np.clip(lv + 25.0 * np.sin(np.pi * lv / 100.0), 0.0, 100.0)
+
+    def held_shaped(t_query):
+        idx = np.floor((t_query - apply_t) * 1000.0 / frame_ms).astype(int)
+        out = np.zeros(t_query.size)
+        inside = (idx >= 0) & (idx < len(shaped))
+        out[inside] = shaped[idx[inside]]
+        return out
+
+    y2 = 20.0 + 0.8 * held_shaped(cam_t) + rng.normal(0.0, 0.8, cam_t.size)
+    res2 = analyze_envelope(cam_t, y2, levels, frame_ms, apply_t, 0, lag_frames=10)
+    assert res2["contrast_slope"] < REC_SLOPE_LOW, res2["contrast_slope"]
+    rec2 = recommend_envelope(res2, 18, 50)
+    assert rec2["gate"]["passed"], rec2["gate"]["reasons"]
+    items2 = {i["param"]: i for i in rec2["items"]}
+    assert "dynamics" in items2 and items2["dynamics"]["suggested"] > 18, rec2["items"]
+    return {"linear": rec["lines"][0],
+            "linear_ref": {"r": round(res["r"], 3), "slope": round(res["contrast_slope"], 3),
+                           "decay": res["decay_ratio"] and round(res["decay_ratio"], 3)},
+            "flat_ref": {"slope": round(res2["contrast_slope"], 3),
+                         "suggestion": rec2["lines"][0]}}
+
+
+class _FakeCalibrationBoard(Board):
+    """Scriptable stand-in for Board: subclasses the real board so the 404
+    mapping in get_calibration() is exercised, but never touches the network."""
+
+    kind = "http"
+    base_url = "http://fake"
+    info = {"firmwareVersion": "2.3.0-test"}
+
+    def __init__(self, state: dict, ignore: Sequence[str] = (), missing: bool = False):
+        self.state = dict(state)
+        self.ignore = tuple(ignore)
+        self.missing = missing
+        self.calls: List[Tuple[str, str, Optional[dict]]] = []
+        self.serial = None
+        self.timeout = 1.0
+        self.verbose = False
+
+    def request(self, method: str, path: str, body: Optional[dict] = None) -> BoardReply:
+        self.calls.append((method, path, body))
+        if self.missing:
+            raise BoardHttpError("board rejected {} {} (HTTP 404)".format(method, path), 404)
+        if path != BOARD_PATH_CALIBRATION:
+            raise AssertionError("unexpected path {}".format(path))
+        if method == "GET":
+            return BoardReply(dict(self.state), 0.0, 0.0, 0.0, 0.0)
+        new = dict(self.state)
+        if body and body.get("reset"):
+            new = {"apiVersion": 1, "dynamics": DEFAULT_DYNAMICS,
+                   "releaseMs": DEFAULT_RELEASE_MS, "calibrated": False}
+        else:
+            for key in ("dynamics", "releaseMs"):
+                if body and key in body and key not in self.ignore:
+                    new[key] = body[key]
+            new["calibrated"] = True
+        self.state = new
+        return BoardReply(dict(new), 0.0, 0.0, 0.0, 0.0)
+
+
+def selftest_apply_transport() -> dict:
+    """Proves apply's wire shape, its GET->POST->GET order and read-back checks."""
+    fake = _FakeCalibrationBoard(
+        {"apiVersion": 1, "dynamics": 18, "releaseMs": 50, "calibrated": False}
+    )
+    res = apply_calibration(fake, dynamics=24, release_ms=34)
+    assert [c[0] for c in fake.calls] == ["GET", "POST", "GET"], fake.calls
+    assert fake.calls[1][1] == BOARD_PATH_CALIBRATION, fake.calls[1]
+    assert fake.calls[1][2] == {"dynamics": 24, "releaseMs": 34}, fake.calls[1][2]
+    assert res["matched"] is True, res["problems"]
+    assert res["after"]["dynamics"] == 24 and res["after"]["releaseMs"] == 34, res["after"]
+    assert res["after"]["calibrated"] is True, res["after"]
+
+    # --reset sends exactly {"reset":true} and must clear calibrated
+    fake_reset = _FakeCalibrationBoard(
+        {"apiVersion": 1, "dynamics": 24, "releaseMs": 34, "calibrated": True}
+    )
+    res_reset = apply_calibration(fake_reset, reset=True)
+    assert fake_reset.calls[1][2] == {"reset": True}, fake_reset.calls[1][2]
+    assert res_reset["after"]["calibrated"] is False, res_reset["after"]
+
+    # a board that ignores `dynamics` must fail the read-back with exit code 6
+    liar = _FakeCalibrationBoard(
+        {"apiVersion": 1, "dynamics": 18, "releaseMs": 50, "calibrated": False},
+        ignore=("dynamics",),
+    )
+    mismatch = None
+    try:
+        apply_calibration(liar, dynamics=24, release_ms=34)
+    except ApplyMismatch as exc:
+        mismatch = exc
+    assert mismatch is not None, "read-back mismatch was not detected"
+    assert mismatch.exit_code == EXIT_APPLY_MISMATCH, mismatch.exit_code
+    assert any("dynamics" in p for p in (mismatch.result or {}).get("problems", [])), mismatch.result
+    assert mismatch.result["after"]["releaseMs"] == 34, mismatch.result["after"]
+
+    # one-sided apply must not demand the other field
+    one_side = _FakeCalibrationBoard(
+        {"apiVersion": 1, "dynamics": 18, "releaseMs": 50, "calibrated": False}
+    )
+    res_one = apply_calibration(one_side, release_ms=34)
+    assert one_side.calls[1][2] == {"releaseMs": 34}, one_side.calls[1][2]
+    assert res_one["matched"] is True, res_one["problems"]
+
+    # firmware < 2.3.0: 404 maps to CalibrationUnsupported (exit 5), no silent success
+    old_board = _FakeCalibrationBoard({}, missing=True)
+    unsupported = None
+    try:
+        old_board.get_calibration()
+    except CalibrationUnsupported as exc:
+        unsupported = exc
+    assert unsupported is not None, "404 did not raise CalibrationUnsupported"
+    assert unsupported.exit_code == EXIT_CALIB_UNSUPPORTED, unsupported.exit_code
+    assert "2.3.0" in str(unsupported), str(unsupported)
+
+    # validation: at least one action, and --reset cannot be mixed with values
+    ns = argparse.Namespace(dynamics=None, release=None, reset=False)
+    try:
+        run_apply(ns, board=fake)
+        raise AssertionError("run_apply accepted an empty action")
+    except ToolError as exc:
+        assert "at least one action" in str(exc), str(exc)
+    ns2 = argparse.Namespace(dynamics=24, release=None, reset=True)
+    try:
+        run_apply(ns2, board=fake)
+        raise AssertionError("run_apply accepted --reset with --dynamics")
+    except ToolError as exc:
+        assert "reset" in str(exc), str(exc)
+
+    # envelope --apply: a failed gate must refuse and send no POST at all
+    quiet = _FakeCalibrationBoard(
+        {"apiVersion": 1, "dynamics": 18, "releaseMs": 50, "calibrated": False}
+    )
+    refused = apply_recommendations(
+        quiet, {"gate": {"passed": False, "reasons": ["r=0.40 < 0.90"]}, "items": []}
+    )
+    assert refused["refused"] is True and quiet.calls == [], (refused, quiet.calls)
+    assert "quality gate" in refused["reason"], refused
+
+    # ... and a passing gate posts exactly the suggested pair
+    poster = _FakeCalibrationBoard(
+        {"apiVersion": 1, "dynamics": 18, "releaseMs": 50, "calibrated": False}
+    )
+    auto = apply_recommendations(poster, {
+        "gate": {"passed": True, "reasons": []},
+        "items": [{"param": "dynamics", "suggested": 24},
+                  {"param": "release_ms", "suggested": 34}],
+    })
+    assert poster.calls[1][2] == {"dynamics": 24, "releaseMs": 34}, poster.calls
+    assert auto["after"]["dynamics"] == 24 and auto["after"]["releaseMs"] == 34, auto["after"]
+    assert auto["after"]["calibrated"] is True, auto["after"]
+
+    # out-of-range values are refused before any request is made
+    untouched = _FakeCalibrationBoard(
+        {"apiVersion": 1, "dynamics": 18, "releaseMs": 50, "calibrated": False}
+    )
+    for bad in ({"dynamics": 101}, {"release_ms": 9}, {"release_ms": 201}):
+        try:
+            apply_calibration(untouched, **bad)
+            raise AssertionError("accepted out-of-range value {}".format(bad))
+        except ToolError as exc:
+            assert "must be" in str(exc), str(exc)
+    assert untouched.calls == [], untouched.calls
+
+    # baseline: board values win over the defaults, and 404 falls back to 18/50
+    base = resolve_baseline(
+        _FakeCalibrationBoard({"apiVersion": 1, "dynamics": 27, "releaseMs": 41,
+                               "calibrated": True}),
+        argparse.Namespace(dynamics=None, release=None),
+    )
+    assert (base["dynamics"], base["release_ms"]) == (27, 41), base
+    assert base["source"] == "board" and base["calibration_supported"] is True, base
+    fallback = resolve_baseline(
+        _FakeCalibrationBoard({}, missing=True), argparse.Namespace(dynamics=None, release=None)
+    )
+    assert (fallback["dynamics"], fallback["release_ms"]) == (18, 50), fallback
+    assert fallback["calibration_supported"] is False, fallback
+    overridden = resolve_baseline(
+        _FakeCalibrationBoard({"apiVersion": 1, "dynamics": 27, "releaseMs": 41,
+                               "calibrated": True}),
+        argparse.Namespace(dynamics=30, release=None),
+    )
+    assert overridden["dynamics"] == 30 and overridden["release_ms"] == 41, overridden
+    return {
+        "post_body": fake.calls[1][2],
+        "reset_body": fake_reset.calls[1][2],
+        "order": [c[0] for c in fake.calls],
+        "mismatch_problem": (mismatch.result or {}).get("problems"),
+        "unsupported_exit": unsupported.exit_code,
+        "baseline_board": [base["dynamics"], base["release_ms"]],
+        "baseline_default": [fallback["dynamics"], fallback["release_ms"]],
+        "gate_refused_no_post": quiet.calls == [],
+        "auto_applied": poster.calls[1][2],
+    }
+
+
 def run_selftest(args: argparse.Namespace) -> int:
     rng = np.random.default_rng(7)
     checks = []
@@ -1913,11 +2899,16 @@ def run_selftest(args: argparse.Namespace) -> int:
             print("FAIL {}: {}: {}".format(name, type(exc).__name__, exc))
             return
         checks.append((name, True, detail))
-        print("PASS {}: {}".format(name, json.dumps(detail)))
+        print("PASS {}: {}".format(name, json.dumps(detail, ensure_ascii=False)))
 
     check("envelope port", lambda: selftest_envelope(rng))
     check("pulse edge/offset", lambda: selftest_pulse(rng))
     check("av cross-correlation", lambda: selftest_av(rng))
+    check("recommend: act on slope/decay", lambda: selftest_recommend_act())
+    check("recommend: quality gate", lambda: selftest_recommend_gate())
+    check("recommend: av offset", lambda: selftest_recommend_av())
+    check("recommend: pipeline", lambda: selftest_recommend_pipeline(rng))
+    check("apply: body + read-back", lambda: selftest_apply_transport())
     # edge detector must refuse a flat ROI (this machine's camera often sees nothing)
     try:
         detect_edges(np.arange(200) / 60.0, np.full(200, 33.0), min_contrast=6.0)
@@ -1935,7 +2926,7 @@ def run_selftest(args: argparse.Namespace) -> int:
     if args.json:
         print(json.dumps({"mode": "selftest", "pass": not failed,
                           "checks": [{"name": n, "ok": o, "detail": jnum(d)} for n, o, d in checks]},
-                         indent=2))
+                         indent=2, ensure_ascii=False))
     return EXIT_OK if not failed else EXIT_ANALYSIS
 
 
@@ -2060,6 +3051,25 @@ def format_envelope(result: dict) -> str:
             "WARNING     : r < 0.6; the light does not follow the envelope (wrong effect, "
             "camera aimed off the ring, or exposure auto-gain swamping the signal)"
         )
+    rec = result.get("recommendation") or {}
+    if rec:
+        lines.append("")
+        lines.extend(rec.get("lines", []))
+    applied = result.get("applied")
+    if applied:
+        if applied.get("refused"):
+            lines.append("建議：--apply 被拒絕，未送出任何值（{}）".format(applied.get("reason", "")))
+        elif applied.get("skipped"):
+            lines.append("套用      : 無需套用（{}）".format(applied.get("reason", "")))
+        else:
+            after = applied.get("after") or {}
+            lines.append(
+                "已套用 → GET 驗證: dynamics={} releaseMs={} calibrated={}".format(
+                    _json_scalar(after.get("dynamics")),
+                    _json_scalar(after.get("releaseMs")),
+                    _json_scalar(after.get("calibrated")),
+                )
+            )
     return "\n".join(lines)
 
 
@@ -2090,12 +3100,13 @@ def format_av(result: dict) -> str:
         "mic start   : +-{:.0f} ms uncertainty (ALSA period {:.0f} ms)".format(
             audio["start_uncertainty_ms"], audio["period_ms"]
         ),
-        "recommended : startDelayMs {} (was {}, subtract the offset)".format(
-            result["recommendation"]["start_delay_ms"], result["timing"]["start_delay_ms"]
-        ),
         "note        : positive = light arrives after the sound; content comparison, "
         "phone output latency included",
     ]
+    rec = result.get("recommendation") or {}
+    if rec:
+        lines.append("")
+        lines.extend(rec.get("lines", []))
     return "\n".join(lines)
 
 
@@ -2113,17 +3124,24 @@ def build_parser() -> argparse.ArgumentParser:
             "  pulse     timing of the sound effect against the nominal schedule\n"
             "  envelope  LED brightness vs the app's music envelope (r, lag, RMSE, CSV+PNG)\n"
             "  av        audio vs light offset from mic + camera\n"
+            "  apply     push Dynamics/Release to the board (firmware >= 2.3.0)\n"
+            "\n"
+            "envelope and av end with a 建議 block: the Dynamics/Release/startDelayMs\n"
+            "values to set, or a refusal when the signal fails the quality gate.\n"
             "\n"
             "examples:\n"
             "  %(prog)s --selftest\n"
             "  %(prog)s pulse --adb 3be7a082\n"
             "  %(prog)s pulse --base-url http://192.168.4.1 --roi 240,180,160,120\n"
-            "  %(prog)s envelope --adb 3be7a082 --out dist/calib\n"
+            "  %(prog)s envelope --adb 3be7a082 --out dist/calib --apply\n"
             "  %(prog)s av --adb 3be7a082 --tap-music --duration 6\n"
+            "  %(prog)s apply --adb 3be7a082 --dynamics 24 --release 34\n"
+            "  %(prog)s apply --adb 3be7a082 --reset\n"
         ),
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
-    parser.add_argument("mode", nargs="?", choices=["pulse", "envelope", "av"], help="what to measure")
+    parser.add_argument("mode", nargs="?", choices=["pulse", "envelope", "av", "apply"],
+                        help="what to do: measure (pulse/envelope/av) or push calibration (apply)")
     parser.add_argument("--selftest", action="store_true", help="run the synthetic analysis tests (no hardware)")
     parser.add_argument("--base-url", default=None,
                         help="direct HTTP board URL (default {})".format(DEFAULT_BASE_URL))
@@ -2152,8 +3170,16 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--block-frames", type=int, default=4,
                         help="pulse mode: frames per on/off block (default 4)")
     parser.add_argument("--wav", default=None, help="WAV for envelope/av (default the app's test_song.wav)")
-    parser.add_argument("--dynamics", type=int, default=18, help="music dynamics 0..100 (default 18, app default)")
-    parser.add_argument("--release", type=int, default=50, help="release ms 10..200 (default 50, app default)")
+    parser.add_argument("--dynamics", type=int, default=None,
+                        help="envelope: override the Dynamics to render with; "
+                             "apply: the value to write (0..100). Default: board calibration, else 18")
+    parser.add_argument("--release", type=int, default=None,
+                        help="envelope: override the Release to render with; "
+                             "apply: the value to write (10..200). Default: board calibration, else 50")
+    parser.add_argument("--apply", action="store_true",
+                        help="envelope: POST the recommended values and verify them (exit 3 if the gate failed)")
+    parser.add_argument("--reset", action="store_true",
+                        help="apply: clear the stored calibration (cannot be combined with --dynamics/--release)")
     parser.add_argument("--lag-frames", type=int, default=10,
                         help="envelope: +-frames searched for the best lag (default 10)")
     parser.add_argument("--tap-music", action="store_true",
@@ -2186,7 +3212,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         return run_selftest(args)
     if not args.mode:
         parser.print_help()
-        print("\nerror: pick a mode (pulse, envelope, av) or --selftest", file=sys.stderr)
+        print("\nerror: pick a mode (pulse, envelope, av, apply) or --selftest", file=sys.stderr)
+        return EXIT_ANALYSIS
+    if args.apply and args.mode != "envelope":
+        print("error: --apply only works with the envelope mode", file=sys.stderr)
         return EXIT_ANALYSIS
     if args.base_url and args.adb:
         print("note: both --base-url and --adb given; using the adb transport", file=sys.stderr)
@@ -2205,28 +3234,54 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         elif args.mode == "envelope":
             result = run_envelope(args)
             text = format_envelope(result)
+        elif args.mode == "apply":
+            result = run_apply(args)
+            text = format_apply(result)
         else:
             result = run_av(args)
             text = format_av(result)
     except ToolError as exc:
         if args.json:
-            print(json.dumps({"mode": args.mode, "error": str(exc),
-                              "exitCode": exc.exit_code}, ensure_ascii=False, indent=2))
+            payload = {"mode": args.mode, "error": str(exc), "exitCode": exc.exit_code}
+            if isinstance(exc, ApplyMismatch) and exc.result:
+                payload.update(
+                    {"requested": exc.result.get("posted"),
+                     "before": exc.result.get("before"),
+                     "after": exc.result.get("after"),
+                     "problems": exc.result.get("problems")}
+                )
+            print(json.dumps(jnum(payload), ensure_ascii=False, indent=2))
         print("error: {}".format(exc), file=sys.stderr)
+        if isinstance(exc, CalibrationUnsupported) and args.mode == "envelope" and args.apply:
+            print(
+                "提示：量測已完成，但校正值沒有送出（此韌體沒有 {}）。".format(
+                    BOARD_PATH_CALIBRATION),
+                file=sys.stderr,
+            )
+        if isinstance(exc, SignalError) and args.mode in ("envelope", "av"):
+            print(
+                "建議：先改善量測（ROI／曝光／遮光），暫不調 Dynamics／Release"
+                "（無可用訊號，未產生任何建議）",
+                file=sys.stderr,
+            )
         print("", file=sys.stderr)
         print("retry:", file=sys.stderr)
-        print(_retry_hint(args), file=sys.stderr)
+        print(_retry_hint(args, unsupported=isinstance(exc, CalibrationUnsupported)),
+              file=sys.stderr)
         return exc.exit_code
     except KeyboardInterrupt:
         print("\ninterrupted", file=sys.stderr)
         return 130
 
+    exit_code = int(result.pop("_exit", EXIT_OK)) if isinstance(result, dict) else EXIT_OK
     if args.json:
-        print(json.dumps(jnum(result), indent=2, ensure_ascii=False))
+        payload = dict(result)
+        payload["exitCode"] = exit_code
+        print(json.dumps(jnum(payload), indent=2, ensure_ascii=False))
         print(text, file=sys.stderr)
     else:
         print(text)
-    return EXIT_OK
+    return exit_code
 
 
 if __name__ == "__main__":
