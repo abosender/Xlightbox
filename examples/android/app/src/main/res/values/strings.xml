@@ -21,6 +21,7 @@
     <string name="effect_static">Solid</string>
     <string name="effect_breathe">Breathe</string>
     <string name="effect_flow">Flow</string>
+    <string name="effect_sound">Sound</string>
     <string name="flow_speed">Flow speed</string>
     <string name="flow_trail">Trail length</string>
     <string name="flow_gamma">Tail gamma</string>
@@ -44,12 +45,15 @@
     <string name="action_warm">Warm White</string>
     <string name="action_reconnect">Reconnect</string>
 
-    <string name="section_speech">Speech (story → sound)</string>
+    <string name="section_sound_sync">Sound sync（預錄）</string>
+    <string name="label_dynamics">Dynamics</string>
+    <string name="label_release">Release</string>
     <string name="action_speak">Speak</string>
     <string name="action_music">Music test</string>
     <string name="speak_loading">Loading story…</string>
     <string name="speak_loading_music">Loading music…</string>
     <string name="speech_dynamics">Dynamics</string>
+    <string name="note_no_tts">預錄音檔，無 TTS／模型</string>
 
     <string-array name="speech_phrases">
         <item>Every evening, the old lighthouse keeper climbed the spiral stairs. He polished the great glass lens and lit the lamp. The beam swept across the dark water, guiding the fishing boats home. When the last light disappeared, he sat by the window and listened to the sea.</item>

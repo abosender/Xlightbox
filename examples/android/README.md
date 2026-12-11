@@ -2,7 +2,7 @@
 
 QCS8550 / Android 裝置上的 **Xlightbox 燈箱控制 App**。裝置已自動連上 ESP32 的
 `Xlightbox` Wi-Fi AP 後，App 直接呼叫板子的 HTTP API v1（`http://192.168.4.1`）
-控制 8 顆 WS2812 的顏色、總亮度、電源、呼吸、流光與語音／音樂同步。
+控制 8 顆 WS2812 的顏色、總亮度、電源、呼吸、流光與語音／音樂同步。Sound 是 Effect 的第四個模式（Solid／Breathe／Flow／Sound），選到它才展開 Sound sync 面板（Speak、Music test、Dynamics、Release）。
 
 - 語言：**Java**（無 Kotlin、無 Compose）
 - 建置：Gradle 8.13 + Android Gradle Plugin 8.13.1
@@ -26,7 +26,9 @@ QCS8550 / Android 裝置上的 **Xlightbox 燈箱控制 App**。裝置已自動�
 - **呼吸曲線**用下拉選單：Linear、Ease In、Ease Out、Ease In-Out、Cosine；週期 0.5–5 秒（預設 **1.5**）、最暗/最亮 %（預設 **0/100**）、曲線預設 **Cosine**。
 - **流光（彗星）**：頭端最亮、後方尾巴漸暗，沿 0→1→2→… 繞行；每圈 0.5–5 秒（預設 **1.0**）、Trail length 1–8 顆（預設 **4**）、Tail gamma 0.5–3.0（預設 **0.9**）、曲線預設 **Linear**。
 - 「重新連線」。
-- **Speech**：3 段預錄故事（APK 內建 WAV）+ **Music test**（《The Entertainer》20 秒，公有領域）→ 韌體 `sound` 包絡，語音／音樂與燈光同步；**Dynamics** 滑桿調整包絡（預設 **18%**）。無 TTS、無模型檔、不需要 adb push。
+- **Sound sync 面板**：Effect 選 **Sound** 時展開，內含 **Speak**、**Music test**、**Dynamics**（0–100，預設 **18%**）與 **Release**（10–200 ms，預設 **50 ms**）。選 Sound 只切換面板，**不會**送 effect 給板子。
+- **Speech／Music**：3 段預錄故事（APK 內建 WAV）+ **Music test**（《The Entertainer》20 秒，公有領域）→ 韌體 `sound` 包絡，語音／音樂與燈光同步。無 TTS、無模型檔、不需要 adb push。
+- 包絡會**正規化到 0–100**，暗音與重音的亮度落差明顯；播放結束後以約 **1.2 秒漸亮**回到播放前的效果與亮度，再繼續原本的動畫。
 - 右側底部 **API log**：預設隱藏，勾選 **Show API log** 才顯示；固定 footer、深色面板、自動捲到最新。顯示最後 10 筆 GET/POST、effect 數值與 HTTP 狀態/revision；pixels/levels 只記數量，避免洗版。
 - 每 1.5 秒輪詢 `GET /api/v1/state` 同步（動畫期間暫停輪詢，避免覆蓋動畫幀）。
 
@@ -71,7 +73,7 @@ implementation 'com.github.antonpopoff:colorwheel:1.1.13'   // Maven Central, MI
 逐格播放；App 同時用 `AudioTrack` 播同一段音訊，8 顆 LED 的音量同步由板子完成，
 **不是** per-frame HTTP。
 
-![Speech 與 Dynamics](screenshots/app-speech.png)
+![Sound sync 面板：Speak、Music test、Dynamics、Release](screenshots/app-sound-panel.png)
 
 - 音檔：`app/src/main/assets/stories/story_0..2.wav`（3 段故事）與
   `app/src/main/assets/music/test_song.wav`（《The Entertainer》20 秒，Scott Joplin，公有領域），
@@ -81,19 +83,22 @@ implementation 'com.github.antonpopoff:colorwheel:1.1.13'   // Maven Central, MI
 - **語音／故事包絡**（相對平均音量）：
   40 ms 窗 RMS → dBFS；`speechDb = median(高於 −55 dBFS 的逐格 db)`；
   `rel = db − speechDb`；`k = 0.10 + 0.20*D/100`；`level = 100/(1+exp(−k*rel))`；
-  `rel < −18 dB → 0`；attack 12 ms、release **40 + 40*D/100 ms（40–80 ms）**；
+  `rel < −18 dB → 0`；attack 12 ms、release 由設定頁的 **Release** 決定（10–200 ms）；
   尾端 3 格歸零、400 格上限（必要時 `frameMs` 加到 60/80/100 ms）。
 - **音樂包絡**（peak/動態範圍）：
   每格 peak（非 RMS）→ dBFS；取 **5–95 百分位** 當動態範圍（至少 6 dB）；
   `x = clamp((peakDb − lo)/(hi − lo), 0, 1)`；`gamma = 1.15 + 0.75*D/100`；
-  `level = 100*x^gamma`；attack 12 ms、release **30 + 30*D/100 ms（30–60 ms）**；
+  `level = 100*x^gamma`；attack 12 ms、release 同樣由 **Release** 設定；
   同樣 3 格尾端、400 格上限。這讓鋼琴的暗音更暗、重音打到 100，不會一直停在 50。
+- **正規化**：兩條路徑算完後，以 2–98 百分位映射到 **0–100**（間距不足時改用最大／最小值，靜音格保持 0），
+  所以同一段音訊一定用得到 0 與 100，不會擠在中間亮度。
 - **Dynamics**（0–100，預設 **18**）：語音路徑調中段靈敏度 `k`；音樂路徑調對比 `gamma`。
-  只影響下一次 Speak／Music test，**不會**單獨送 board 請求。
+- **Release**（10–200 ms，預設 **50**）：只影響下一次 Speak／Music test；release 不再跟著 Dynamics。
+  兩者都只改本機算出的包絡，**不會**單獨送 board 請求，也不需要更新韌體。
 
 ### 使用
 
-右側控制區「Speech」有 **Speak**、**Music test**、狀態文字與 **Dynamics**：
+Effect 選 **Sound** 後，下方面板有 **Speak**、**Music test**、狀態文字、**Dynamics** 與 **Release**：
 
 - 按 **Speak**：隨機挑 `story_0..2.wav` 之一 → 背景解碼 + 算包絡 → POST
   `{"on":true,"brightness":N,"effect":{"type":"sound","frameMs":40,"levels":[...],
@@ -101,9 +106,10 @@ implementation 'com.github.antonpopoff:colorwheel:1.1.13'   // Maven Central, MI
   收到 200 後延遲 150 ms 開 `AudioTrack`（PCM_FLOAT、單聲道、24 kHz、MODE_STREAM）。
 - 按 **Music test**：播放 `music/test_song.wav`，走同一條聲音包絡／播放／還原流程；
   狀態顯示 `20.0 s · 334 levels`（frameMs 自動升到 60），API log 記 `MUSIC "The Entertainer"`。
-- 播完（長度 + 300 ms）自動把原本的效果（恆亮／呼吸／流光，含 periodMs/tail/
-  gamma/curve 快照）送回去，避免板子停在包絡最後一格。進入背景（`onPause`）
-  會停止播音並還原效果。
+- 播完（長度 + 300 ms）先送亮度 0 的原本效果，再以 10 段、每段 120 ms 漸亮回快照亮度，
+  最後停在原本的效果（恆亮／呼吸／流光，含 periodMs/tail/gamma/curve），避免板子停在包絡最後一格。
+  進入背景（`onPause`）會停止播音並**立即**還原，不會留在全暗。
+  還原完成後，Effect 單選會自動切回該效果（Solid／Breathe／Flow），面板也跟著切換。
 - API log 會把 `effect.levels` 摘要成 `"levels":N`；需要完整 JSON 時看
   `adb logcat -s XlightboxApi`（`POST <bytes>B <json>`）。
 - 音檔缺失／格式不符時會顯示 `Speech failed: …`（不會退回 TTS）。

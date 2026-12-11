@@ -1,0 +1,123 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1440" height="920" viewBox="0 0 1440 920">
+<title>Xlightbox 系統架構：Android App → ESP32-C3 SoftAP → WS2812B 燈環</title>
+<desc>Wi-Fi 2.4GHz 本地網路，HTTP API v1（JSON），韌體 2.2.3；單一 USB 5V 供電。</desc>
+<rect width="1440" height="920" fill="#fafaf7"/>
+<style>
+  text{font-family:'Noto Sans CJK TC',Arial,'Microsoft JhengHei',sans-serif;fill:#17232c;font-size:14px}
+  .title{font-size:27px;font-weight:bold}
+  .subtitle{font-size:15px}
+  .heading{font-size:17px;font-weight:bold}
+  .subheading{font-size:14px;font-weight:bold}
+  .body{font-size:13px}
+  .small{font-size:12px}
+  .tiny{font-size:11px}
+  .code{font-family:'DejaVu Sans Mono',monospace;font-size:10px}
+  .box{fill:white;stroke:#405362;stroke-width:2}
+  .inner{fill:#ffffff;stroke:#8a99a4;stroke-width:1.5}
+  .footer-box{fill:#eef1f1;stroke:none}
+  .power{fill:none;stroke:#cc3b36;stroke-width:3}
+  .ground{fill:none;stroke:#253c51;stroke-width:3}
+  .data{fill:none;stroke:#168875;stroke-width:3}
+  .ble{fill:none;stroke:#6b7a86;stroke-width:2;stroke-dasharray:6,4}
+  .label{font-weight:bold}
+</style>
+
+<text x="40" y="46" class="title">Xlightbox 系統架構：Android App → ESP32-C3 SoftAP → WS2812B 燈環</text>
+<text x="40" y="74" class="subtitle">Wi-Fi 2.4GHz 本地網路 · HTTP API v1（JSON）· 韌體 2.2.3</text>
+
+<!-- Column A -->
+<rect x="40" y="100" width="360" height="420" rx="8" class="box"/>
+<text x="60" y="130" class="heading">QCS8550 / Android 13 裝置</text>
+<text x="60" y="154" class="subheading">Xlightbox Control（Java App）</text>
+<text x="60" y="186" class="body">• 8 顆 LED 環形預覽</text>
+<text x="60" y="210" class="body">• HSV 色環／隨機七彩／基本色</text>
+<text x="60" y="234" class="body">• Breathe／Flow 參數與曲線</text>
+<text x="60" y="258" class="body">• Speech／Music 亮度包絡</text>
+<text x="60" y="282" class="body">• 齒輪設定：Dynamics、Release</text>
+<text x="60" y="306" class="body">• 音訊：Speak／Music test</text>
+<text x="60" y="330" class="body">• API log（預設隱藏）</text>
+<text x="60" y="374" class="small">手機／平板 IP 192.168.4.2</text>
+<text x="60" y="396" class="small">已加入 Xlightbox AP；App 不主動連線</text>
+<text x="60" y="418" class="small">預錄 3 段故事＋1 首測試曲</text>
+<text x="60" y="440" class="small">無 TTS、無 AI 模型</text>
+
+<!-- Column B -->
+<rect x="520" y="100" width="440" height="690" rx="8" class="box"/>
+<text x="540" y="130" class="heading">ESP32-C3 SuperMini</text>
+<text x="540" y="154" class="subheading">韌體 2.2.3</text>
+
+<rect x="540" y="170" width="400" height="78" rx="6" class="inner"/>
+<text x="556" y="194" class="subheading">SoftAP「Xlightbox」</text>
+<text x="556" y="216" class="body">WPA2，公開範例密碼 12345678</text>
+<text x="556" y="236" class="body">無網際網路</text>
+
+<rect x="540" y="260" width="400" height="60" rx="6" class="inner"/>
+<text x="556" y="284" class="subheading">Captive Portal 網頁</text>
+<text x="556" y="306" class="body">web/index.html 建置時嵌入</text>
+
+<rect x="540" y="332" width="400" height="96" rx="6" class="inner"/>
+<text x="556" y="356" class="subheading">HTTP API v1（JSON）</text>
+<text x="556" y="378" class="body">GET /api/v1/info、GET /api/v1/state</text>
+<text x="556" y="396" class="body">POST /api/v1/state、POST /api/v1/save</text>
+<text x="556" y="416" class="code">{"brightness":60,"effect":{"type":"flow"},"save":"none"}</text>
+
+<rect x="540" y="440" width="400" height="78" rx="6" class="inner"/>
+<text x="556" y="464" class="subheading">原生效果</text>
+<text x="556" y="486" class="body">static／breathe／flow</text>
+<text x="556" y="504" class="body">curve、gamma 0.5–3.0</text>
+
+<rect x="540" y="530" width="400" height="78" rx="6" class="inner"/>
+<text x="556" y="554" class="subheading">暫存 sound 包絡</text>
+<text x="556" y="576" class="body">1–500 格；frameMs 20–100ms</text>
+<text x="556" y="594" class="body">startDelay 0–2000ms；save 強制 none</text>
+
+<rect x="540" y="620" width="400" height="78" rx="6" class="inner"/>
+<text x="556" y="644" class="subheading">NVS state_v2 v4</text>
+<text x="556" y="666" class="body">自動保存 1 秒；相同值不重寫</text>
+<text x="556" y="684" class="body">舊版資料自動遷移</text>
+
+<rect x="540" y="710" width="400" height="60" rx="6" class="inner" stroke-dasharray="6,4"/>
+<text x="556" y="734" class="subheading">BLE GATT（2.1.0 起、可選）</text>
+<text x="556" y="756" class="body">與 Wi-Fi 共用同一份 state</text>
+
+<!-- Column C -->
+<rect x="1060" y="100" width="340" height="300" rx="8" class="box"/>
+<text x="1080" y="130" class="heading">8 顆 WS2812B 燈環</text>
+<text x="1080" y="164" class="body">• 8 顆同步或各自顏色</text>
+<text x="1080" y="190" class="body">• 總亮度 0–100%</text>
+<text x="1080" y="216" class="body">• PWM 上限 128/255</text>
+<text x="1080" y="242" class="body">• 週期 0.5–60 秒</text>
+<text x="1080" y="268" class="body">• 由板子執行動畫</text>
+<text x="1080" y="294" class="body">• 動畫不需逐幀 HTTP</text>
+<text x="1080" y="322" class="small">DIN 經 74AHCT125 位準轉換</text>
+<text x="1080" y="344" class="small">與 330Ω 串接（見 wiring.svg）</text>
+
+<!-- A to B: HTTP -->
+<path class="data" d="M400 340H512"/>
+<path class="data" d="M498 332L512 340L498 348Z" fill="#168875" stroke="none"/>
+<text x="404" y="316" class="small">HTTP/1.1</text>
+<text x="404" y="332" class="small">JSON</text>
+
+<!-- A to B: BLE (dashed) -->
+<path class="ble" d="M400 460H512"/>
+<path class="ble" d="M498 452L512 460L498 468Z" fill="#6b7a86" stroke="none"/>
+<text x="408" y="432" class="small">BLE GATT</text>
+<text x="408" y="448" class="small">（可選）</text>
+
+<!-- B to C: power and data -->
+<path class="power" d="M960 330H1052"/>
+<path class="power" d="M1038 322L1052 330L1038 338Z" fill="#cc3b36" stroke="none"/>
+<text x="966" y="318" class="tiny">5V</text>
+<path class="ground" d="M960 360H1052"/>
+<path class="ground" d="M1038 352L1052 360L1038 368Z" fill="#253c51" stroke="none"/>
+<text x="966" y="382" class="tiny">GND</text>
+<path class="data" d="M960 282H1052"/>
+<path class="data" d="M1038 274L1052 282L1038 290Z" fill="#168875" stroke="none"/>
+<text x="966" y="270" class="tiny">GPIO4 → DIN</text>
+
+<!-- Footer -->
+<rect x="40" y="810" width="1360" height="80" rx="8" class="footer-box"/>
+<text x="60" y="838" class="body label">單一 USB 5V / 2A 供電；燈環與開發板並聯</text>
+<text x="60" y="858" class="body">燒錄時拔除外接 5V 與燈環線束；勿與電腦 USB 同時供電</text>
+<text x="60" y="878" class="small">無 OTA、無雲端、無網路時間</text>
+</svg>

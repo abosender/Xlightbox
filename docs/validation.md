@@ -92,7 +92,7 @@ python tests/device_smoke.py
 | 網頁相容性 | 10 個 Playwright 情境通過，含 App 模式提示及未保存預覽提示 |
 | OpenAPI | 規格與請求範例驗證通過 |
 | 實機 HTTP／每顆顏色／呼吸／新版斷電恢復 | 尚未執行；需燒錄後連上裝置 Wi-Fi |
-| Android App | 完整 App 已編譯、安裝並在 QCS8550 / Android 13 實機驗證（HTTP/API log/flow/breathe/sound sync）；舊 Kotlin 範例已由完整 App 取代 |
+| Android App | 完整 App 已編譯、安裝並在 QCS8550 / Android 13 實機驗證（HTTP、API log、flow／breathe、Sound 單選與面板、包絡 0–100、播完漸亮還原）；舊 Kotlin 範例已由完整 App 取代 |
 
 重現主機測試：
 

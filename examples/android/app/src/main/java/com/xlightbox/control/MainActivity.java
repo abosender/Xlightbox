@@ -57,6 +57,8 @@ import java.util.concurrent.Executors;
 public final class MainActivity extends AppCompatActivity {
 
     private static final String TAG = "Xlightbox";
+    /** Timing instrumentation for the sound path (read with logcat -s XlightboxApi). */
+    private static final String TAG_API = "XlightboxApi";
     private static final int POLL_INTERVAL_MS = 1500;
     private static final int NET_FRAME_MS = 60;
     private static final int NATIVE_DEBOUNCE_MS = 180;
@@ -82,6 +84,9 @@ public final class MainActivity extends AppCompatActivity {
     private static final String MUSIC_TITLE = "The Entertainer";
     /** The board waits this long after applying the sound effect before playing. */
     private static final int SPEECH_START_DELAY_MS = 150;
+    /** Fade-back after a clip: 10 brightness steps of 120 ms (~1.2 s). */
+    private static final int FADE_STEPS = 10;
+    private static final int FADE_STEP_MS = 120;
 
     private static final int[] BASIC_COLORS = {
             0xFFFFFFFF, // white
@@ -125,6 +130,7 @@ public final class MainActivity extends AppCompatActivity {
     private RadioButton effectStaticRadio;
     private RadioButton effectBreatheRadio;
     private RadioButton effectFlowRadio;
+    private RadioButton effectSoundRadio;
     private LinearLayout breathePanel;
     private TextView periodLabel;
     private SeekBar periodSeek;
@@ -142,21 +148,27 @@ public final class MainActivity extends AppCompatActivity {
     private SeekBar gammaSeek;
     private Spinner flowCurveSpinner;
     private MaterialButton reconnectButton;
-    private MaterialButton speakButton;
-    private MaterialButton musicButton;
-    private TextView speakStatus;
-    private TextView dynamicsLabel;
-    private SeekBar dynamicsSeek;
     private TextView apiLogText;
     private android.widget.CheckBox showApiLogCheck;
     private LinearLayout apiLogContainer;
     private android.widget.ScrollView apiLogScroll;
+
+    /** Sound-sync panel (envelope knobs + clip buttons live in the right pane). */
+    private LinearLayout soundSyncPanel;
+    private MaterialButton speakButton;
+    private MaterialButton musicButton;
+    private TextView speechStatus;
+    private SeekBar dynamicsSeek;
+    private TextView dynamicsLabel;
+    private SeekBar releaseSeek;
+    private TextView releaseLabel;
 
     private String deviceId = "";
     private String firmwareVersion = "";
     private int lastRevision = 0;
     private boolean nativeEffects = false;
     private int activeDrags = 0;
+    /** True while the colour picker dialog is up (pauses state polling). */
     private boolean dialogOpen = false;
     private boolean suppressPowerCallback = false;
     private boolean suppressEffectCallback = false;
@@ -176,12 +188,22 @@ public final class MainActivity extends AppCompatActivity {
 
     // Speech (pre-rendered story WAV -> firmware sound effect).
     private AudioTrack audioTrack;
+    /** Temporary sound-path probe: elapsedRealtime when track.play() returned. */
+    private volatile long soundPlayMs;
     private boolean speaking = false;
     private int speechBrightness = 100;
     private int speechDynamics = SpeechAudio.DYNAMICS_DEFAULT;
+    private int releaseMs = SpeechAudio.RELEASE_DEFAULT_MS;
     private int speechResumeAnim = ANIM_NONE;
     /** Board effect captured before the temporary sound overlay (see prepareSpeech). */
     private SpeechRestore speechRestore;
+    /**
+     * Bumped by pause, a new clip or an error restore; a fade-back loop stops
+     * as soon as it no longer matches, so no ramp survives a state change.
+     */
+    private volatile int speechGeneration = 0;
+    /** Snapshot the running fade-back still owes the board (null when idle). */
+    private volatile SpeechRestore fadeRestore;
     /** Last effect type the board is known to be running ("static"/"breathe"/"flow"). */
     private String lastEffectType = "static";
     private SpeechAudio.Envelope previewEnvelope;
@@ -270,6 +292,7 @@ public final class MainActivity extends AppCompatActivity {
         effectStaticRadio = findViewById(R.id.effectStaticRadio);
         effectBreatheRadio = findViewById(R.id.effectBreatheRadio);
         effectFlowRadio = findViewById(R.id.effectFlowRadio);
+        effectSoundRadio = findViewById(R.id.effectSoundRadio);
         breathePanel = findViewById(R.id.breathePanel);
         periodLabel = findViewById(R.id.periodLabel);
         periodSeek = findViewById(R.id.periodSeek);
@@ -287,15 +310,18 @@ public final class MainActivity extends AppCompatActivity {
         breatheCurveSpinner = findViewById(R.id.breatheCurveSpinner);
         flowCurveSpinner = findViewById(R.id.flowCurveSpinner);
         reconnectButton = findViewById(R.id.reconnectButton);
-        speakButton = findViewById(R.id.speakButton);
-        musicButton = findViewById(R.id.musicButton);
-        speakStatus = findViewById(R.id.speakStatus);
-        dynamicsLabel = findViewById(R.id.dynamicsLabel);
-        dynamicsSeek = findViewById(R.id.dynamicsSeek);
         apiLogText = findViewById(R.id.apiLogText);
         showApiLogCheck = findViewById(R.id.showApiLogCheck);
         apiLogContainer = findViewById(R.id.apiLogContainer);
         apiLogScroll = findViewById(R.id.apiLogScroll);
+        soundSyncPanel = findViewById(R.id.soundSyncPanel);
+        speakButton = findViewById(R.id.speakButton);
+        musicButton = findViewById(R.id.musicButton);
+        speechStatus = findViewById(R.id.speechStatus);
+        dynamicsSeek = findViewById(R.id.dynamicsSeek);
+        dynamicsLabel = findViewById(R.id.dynamicsLabel);
+        releaseSeek = findViewById(R.id.releaseSeek);
+        releaseLabel = findViewById(R.id.releaseLabel);
     }
 
     private void buildPresetColors() {
@@ -342,8 +368,7 @@ public final class MainActivity extends AppCompatActivity {
         gammaSeek.setProgress(progressOfGamma(flowGamma));
         gammaLabel.setText(formatGamma(flowGamma));
         speechDynamics = SpeechAudio.DYNAMICS_DEFAULT;
-        dynamicsSeek.setProgress(speechDynamics);
-        dynamicsLabel.setText(speechDynamics + "%");
+        releaseMs = SpeechAudio.RELEASE_DEFAULT_MS;
         suppressPowerCallback = true;
         powerSwitch.setChecked(true);
         suppressPowerCallback = false;
@@ -382,14 +407,21 @@ public final class MainActivity extends AppCompatActivity {
             if (suppressEffectCallback) {
                 return;
             }
+            if (checkedId == R.id.effectSoundRadio) {
+                // Sound is a transient overlay: show its panel and leave the
+                // board's animation exactly as it is - no effect POST here.
+                showEffectPanels("sound");
+                return;
+            }
             if (checkedId == R.id.effectBreatheRadio) {
+                soundSyncPanel.setVisibility(View.GONE);
                 startBreatheAnim();
             } else if (checkedId == R.id.effectFlowRadio) {
+                soundSyncPanel.setVisibility(View.GONE);
                 startFlowAnim();
             } else {
                 stopAnim(false);
-                breathePanel.setVisibility(View.GONE);
-                flowPanel.setVisibility(View.GONE);
+                showEffectPanels("static");
                 sendBaseStatic("now");
             }
         });
@@ -479,17 +511,34 @@ public final class MainActivity extends AppCompatActivity {
 
         randomButton.setOnClickListener(v -> applyRandomRainbow());
         reconnectButton.setOnClickListener(v -> loadInitialState());
-        speakButton.setOnClickListener(v -> speak());
-        musicButton.setOnClickListener(v -> playMusic());
+
+        // Sound-sync panel knobs: local-only; values reach the board on the
+        // next Speak / Music test.
+        dynamicsSeek.setProgress(clamp(speechDynamics, 0, 100));
+        dynamicsLabel.setText(speechDynamics + "%");
+        releaseSeek.setProgress(clamp(releaseMs - SpeechAudio.RELEASE_MIN_MS, 0,
+                SpeechAudio.RELEASE_MAX_MS - SpeechAudio.RELEASE_MIN_MS));
+        releaseLabel.setText(releaseMs + " ms");
 
         dynamicsSeek.setOnSeekBarChangeListener(new SimpleSeekListener() {
             @Override
             public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
                 speechDynamics = clamp(progress, 0, 100);
                 dynamicsLabel.setText(speechDynamics + "%");
-                // Envelope-only knob: no board request until the next Speak.
             }
         });
+
+        releaseSeek.setOnSeekBarChangeListener(new SimpleSeekListener() {
+            @Override
+            public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
+                releaseMs = clamp(SpeechAudio.RELEASE_MIN_MS + progress,
+                        SpeechAudio.RELEASE_MIN_MS, SpeechAudio.RELEASE_MAX_MS);
+                releaseLabel.setText(releaseMs + " ms");
+            }
+        });
+
+        speakButton.setOnClickListener(v -> speak());
+        musicButton.setOnClickListener(v -> playMusic());
 
         showApiLogCheck.setOnCheckedChangeListener((buttonView, isChecked) -> {
             apiLogContainer.setVisibility(isChecked ? android.view.View.VISIBLE : android.view.View.GONE);
@@ -500,6 +549,38 @@ public final class MainActivity extends AppCompatActivity {
     }
 
     // ---------------------------------------------------------------- animation
+
+    /**
+     * Shows only the panel that belongs to {@code type} ("static", "breathe",
+     * "flow" or "sound"). Purely visual: never posts to the board.
+     */
+    private void showEffectPanels(String type) {
+        soundSyncPanel.setVisibility("sound".equals(type) ? View.VISIBLE : View.GONE);
+        breathePanel.setVisibility("breathe".equals(type) ? View.VISIBLE : View.GONE);
+        flowPanel.setVisibility("flow".equals(type) ? View.VISIBLE : View.GONE);
+    }
+
+    /**
+     * Moves the effect radio back to {@code type} without firing the listener
+     * (so no board POST) and syncs panel visibility. Used when a sound clip
+     * hands the previous effect back.
+     */
+    private void selectEffectRadio(String type) {
+        RadioButton target;
+        if ("breathe".equals(type)) {
+            target = effectBreatheRadio;
+        } else if ("flow".equals(type)) {
+            target = effectFlowRadio;
+        } else if ("static".equals(type)) {
+            target = effectStaticRadio;
+        } else {
+            return;
+        }
+        suppressEffectCallback = true;
+        target.setChecked(true);
+        suppressEffectCallback = false;
+        showEffectPanels(type);
+    }
 
     private void startBreatheAnim() {
         stopAnim(false);
@@ -895,52 +976,57 @@ public final class MainActivity extends AppCompatActivity {
             boolean breathing = "breathe".equals(effectType);
             boolean flowing = "flow".equals(effectType);
 
-            suppressEffectCallback = true;
-            effectBreatheRadio.setChecked(breathing);
-            effectFlowRadio.setChecked(flowing);
-            effectStaticRadio.setChecked(!breathing && !flowing);
-            suppressEffectCallback = false;
+            // Sound is a transient overlay the board never reports back; while
+            // its radio is selected the board's base effect must not steal the
+            // selection or restart a preview over the sound panel.
+            boolean soundSelected = effectSoundRadio != null && effectSoundRadio.isChecked();
+            if (!soundSelected) {
+                suppressEffectCallback = true;
+                effectBreatheRadio.setChecked(breathing);
+                effectFlowRadio.setChecked(flowing);
+                effectStaticRadio.setChecked(!breathing && !flowing);
+                suppressEffectCallback = false;
 
-            if (nativeEffects && effect != null && (breathing || flowing) && activeDrags == 0) {
-                selectCurve(breathing ? breatheCurveSpinner : flowCurveSpinner,
-                        effect.optString("curve", "cosine"));
-                if (breathing) {
+                if (nativeEffects && effect != null && (breathing || flowing) && activeDrags == 0) {
+                    selectCurve(breathing ? breatheCurveSpinner : flowCurveSpinner,
+                            effect.optString("curve", "cosine"));
+                    if (breathing) {
+                        int minPercent = clamp(effect.optInt("minPercent", 6), 0, 100);
+                        int maxPercent = clamp(effect.optInt("maxPercent", 100), 0, 100);
+                        breathePeriodMs = effect.optInt("periodMs", 2000);
+                        periodSeek.setProgress(periodToProgress(breathePeriodMs));
+                        periodLabel.setText(formatPeriod(periodFromProgress(periodSeek.getProgress())));
+                        minSeek.setProgress(minPercent);
+                        minLabel.setText(minPercent + "%");
+                        maxSeek.setProgress(maxPercent);
+                        maxLabel.setText(maxPercent + "%");
+                        startPreview(ANIM_BREATHE);
+                    } else {
+                        applyFlowParams(effect);
+                        startPreview(ANIM_FLOW);
+                    }
+                } else if (!nativeEffects && effect != null && flowing && activeDrags == 0) {
+                    // Firmware does not advertise native effects (e.g. /info failed)
+                    // yet the board reports flow: mirror its parameters so Speak can
+                    // restore that effect, without starting a local preview.
+                    selectCurve(flowCurveSpinner, effect.optString("curve", "linear"));
+                    applyFlowParams(effect);
+                } else if (!nativeEffects && breathing && effect != null && activeDrags == 0) {
+                    int periodMs = effect.optInt("periodMs", 2000);
                     int minPercent = clamp(effect.optInt("minPercent", 6), 0, 100);
                     int maxPercent = clamp(effect.optInt("maxPercent", 100), 0, 100);
-                    breathePeriodMs = effect.optInt("periodMs", 2000);
-                    periodSeek.setProgress(periodToProgress(breathePeriodMs));
+                    breathePeriodMs = periodMs;
+                    periodSeek.setProgress(periodToProgress(periodMs));
                     periodLabel.setText(formatPeriod(periodFromProgress(periodSeek.getProgress())));
                     minSeek.setProgress(minPercent);
                     minLabel.setText(minPercent + "%");
                     maxSeek.setProgress(maxPercent);
                     maxLabel.setText(maxPercent + "%");
-                    startPreview(ANIM_BREATHE);
+                    // Firmware v2.0.x cannot ease breathe; take over with app frames.
+                    startBreatheAnim();
                 } else {
-                    applyFlowParams(effect);
-                    startPreview(ANIM_FLOW);
+                    showEffectPanels("static");
                 }
-            } else if (!nativeEffects && effect != null && flowing && activeDrags == 0) {
-                // Firmware does not advertise native effects (e.g. /info failed)
-                // yet the board reports flow: mirror its parameters so Speak can
-                // restore that effect, without starting a local preview.
-                selectCurve(flowCurveSpinner, effect.optString("curve", "linear"));
-                applyFlowParams(effect);
-            } else if (!nativeEffects && breathing && effect != null && activeDrags == 0) {
-                int periodMs = effect.optInt("periodMs", 2000);
-                int minPercent = clamp(effect.optInt("minPercent", 6), 0, 100);
-                int maxPercent = clamp(effect.optInt("maxPercent", 100), 0, 100);
-                breathePeriodMs = periodMs;
-                periodSeek.setProgress(periodToProgress(periodMs));
-                periodLabel.setText(formatPeriod(periodFromProgress(periodSeek.getProgress())));
-                minSeek.setProgress(minPercent);
-                minLabel.setText(minPercent + "%");
-                maxSeek.setProgress(maxPercent);
-                maxLabel.setText(maxPercent + "%");
-                // Firmware v2.0.x cannot ease breathe; take over with app frames.
-                startBreatheAnim();
-            } else {
-                breathePanel.setVisibility(View.GONE);
-                flowPanel.setVisibility(View.GONE);
             }
         }
 
@@ -983,6 +1069,7 @@ public final class MainActivity extends AppCompatActivity {
             return;
         }
         final int dynamics = speechDynamics;
+        final int release = releaseMs;
         if (!logLabel.isEmpty()) {
             logApi(logLabel);
         }
@@ -995,8 +1082,8 @@ public final class MainActivity extends AppCompatActivity {
                 }
                 SpeechAudio.normalizePeak(audio.samples, SpeechAudio.TARGET_PEAK);
                 SpeechAudio.Envelope envelope = music
-                        ? SpeechAudio.buildMusicEnvelope(audio.samples, audio.sampleRate, dynamics)
-                        : SpeechAudio.buildEnvelope(audio.samples, audio.sampleRate, dynamics);
+                        ? SpeechAudio.buildMusicEnvelope(audio.samples, audio.sampleRate, dynamics, release)
+                        : SpeechAudio.buildEnvelope(audio.samples, audio.sampleRate, dynamics, release);
                 main.post(() -> sendSoundEffect(audio, envelope, speechBrightness));
             } catch (Throwable t) {
                 main.post(() -> onSpeechError(t));
@@ -1007,6 +1094,9 @@ public final class MainActivity extends AppCompatActivity {
     /** Flips the UI into "speaking" state and pauses any running animation. */
     private boolean prepareSpeech(String status) {
         speechBrightness = clamp(brightnessSeek.getProgress(), 0, 100);
+        // A fade-back from the previous clip belongs to that clip; the sound
+        // overlay below sets its own brightness, so just cancel the ramp.
+        takeFadeRestore();
         // Snapshot the board's effect (type + params + palette) before it is
         // replaced by the temporary sound effect. animMode alone is not enough:
         // it can be NONE while the board still runs native flow (e.g. when
@@ -1023,7 +1113,7 @@ public final class MainActivity extends AppCompatActivity {
         return true;
     }
 
-    /** Enables/disables the clip buttons together (both share the sound path). */
+    /** Enables/disables the clip buttons (they live in the sound-sync panel). */
     private void setSpeechButtonsEnabled(boolean enabled) {
         if (speakButton != null) {
             speakButton.setEnabled(enabled);
@@ -1035,6 +1125,23 @@ public final class MainActivity extends AppCompatActivity {
 
     private void sendSoundEffect(SpeechAudio.Audio audio, SpeechAudio.Envelope envelope, int brightness) {
         if (!speaking) {
+            return;
+        }
+        // Build the track before the POST: its creation cost used to be paid
+        // *after* the board had already received (and started) the effect,
+        // which pushed the audio start later than the LED start.
+        soundPlayMs = 0;
+        AudioTrack track;
+        final int trackInitMs;
+        try {
+            long tTrack0 = SystemClock.elapsedRealtime();
+            track = createAudioTrack(audio);
+            trackInitMs = (int) (SystemClock.elapsedRealtime() - tTrack0);
+            audioTrack = track;
+        } catch (RuntimeException e) {
+            Log.e(TAG, "AudioTrack failed", e);
+            toast("Audio playback failed: " + e.getClass().getSimpleName());
+            stopSpeech(true);
             return;
         }
         JSONObject body;
@@ -1060,9 +1167,28 @@ public final class MainActivity extends AppCompatActivity {
         setSpeakStatus(String.format(Locale.US, "%.1f s · %d levels",
                 audio.samples.length / (float) Math.max(1, audio.sampleRate), envelope.levels.length));
 
+        // The board starts its effect when the POST reaches it and counts
+        // startDelayMs from there (firmware: soundStartedMs = millis() on
+        // apply), so the audio is scheduled on the *send* clock. Anchoring it
+        // to the 200 instead adds the whole POST round trip, which varies from
+        // ~50 ms to ~250 ms on this AP - that spread is what makes sound and
+        // LEDs drift apart. startDelayMs itself stays at the API contract value.
+        final int playDelayMs = (int) Math.max(0, SPEECH_START_DELAY_MS - trackInitMs);
+
         executor.execute(() -> {
+            long tSend = SystemClock.elapsedRealtime();
+            main.postDelayed(() -> startPlayback(track, audio, envelope, tSend), playDelayMs);
             try {
                 JSONObject result = client.update(body);
+                long tResp = SystemClock.elapsedRealtime();
+                int rttMs = (int) (tResp - tSend);
+                long playMs = soundPlayMs;
+                Log.d(TAG_API, "sound rtt=" + rttMs + "ms trackInit=" + trackInitMs
+                        + "ms playDelay=" + playDelayMs + "ms"
+                        + (playMs > 0
+                                ? " sinceSendToPlay=" + (playMs - tSend)
+                                        + "ms skew=" + ((playMs - tResp) - SPEECH_START_DELAY_MS) + "ms"
+                                : " playPending"));
                 main.post(() -> {
                     int revision = result.optInt("revision", -1);
                     logApi("200 rev " + revision);
@@ -1070,12 +1196,6 @@ public final class MainActivity extends AppCompatActivity {
                         lastRevision = revision;
                         updateMeta(lastRevision);
                     }
-                    if (!speaking) {
-                        return;
-                    }
-                    // The board applied the effect on receipt and holds the first
-                    // level for startDelayMs, so start the track on the same clock.
-                    main.postDelayed(() -> startPlayback(audio, envelope), SPEECH_START_DELAY_MS);
                 });
             } catch (XlightboxHttpException e) {
                 main.post(() -> {
@@ -1091,31 +1211,43 @@ public final class MainActivity extends AppCompatActivity {
         });
     }
 
-    private void startPlayback(SpeechAudio.Audio audio, SpeechAudio.Envelope envelope) {
-        if (!speaking) {
+    /** Builds the streaming PCM_FLOAT track used by the sound-effect path. */
+    private AudioTrack createAudioTrack(SpeechAudio.Audio audio) {
+        int rate = audio.sampleRate > 0 ? audio.sampleRate : SpeechAudio.SAMPLE_RATE;
+        int minBuffer = AudioTrack.getMinBufferSize(rate,
+                AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_FLOAT);
+        int bufferBytes = Math.max(minBuffer > 0 ? minBuffer : rate, rate); // >= ~250 ms
+        return new AudioTrack.Builder()
+                .setAudioAttributes(new AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                        .build())
+                .setAudioFormat(new AudioFormat.Builder()
+                        .setEncoding(AudioFormat.ENCODING_PCM_FLOAT)
+                        .setSampleRate(rate)
+                        .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                        .build())
+                .setTransferMode(AudioTrack.MODE_STREAM)
+                .setBufferSizeInBytes(bufferBytes)
+                .build();
+    }
+
+    /** Starts the pre-built track on the schedule the board's effect uses. */
+    private void startPlayback(AudioTrack track, SpeechAudio.Audio audio,
+            SpeechAudio.Envelope envelope, long tSend) {
+        if (!speaking || track != audioTrack) {
+            releaseTrack(track);
             return;
         }
         try {
             int rate = audio.sampleRate > 0 ? audio.sampleRate : SpeechAudio.SAMPLE_RATE;
-            int minBuffer = AudioTrack.getMinBufferSize(rate,
-                    AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_FLOAT);
-            int bufferBytes = Math.max(minBuffer > 0 ? minBuffer : rate, rate); // >= ~250 ms
-            AudioTrack track = new AudioTrack.Builder()
-                    .setAudioAttributes(new AudioAttributes.Builder()
-                            .setUsage(AudioAttributes.USAGE_MEDIA)
-                            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                            .build())
-                    .setAudioFormat(new AudioFormat.Builder()
-                            .setEncoding(AudioFormat.ENCODING_PCM_FLOAT)
-                            .setSampleRate(rate)
-                            .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
-                            .build())
-                    .setTransferMode(AudioTrack.MODE_STREAM)
-                    .setBufferSizeInBytes(bufferBytes)
-                    .build();
-            audioTrack = track;
             track.setVolume(1.0f);
+            long tPlayBefore = SystemClock.elapsedRealtime();
             track.play();
+            long tPlayAfter = SystemClock.elapsedRealtime();
+            soundPlayMs = tPlayAfter;
+            Log.d(TAG_API, "sound playCall=" + (tPlayAfter - tPlayBefore)
+                    + "ms sinceSend=" + (tPlayAfter - tSend) + "ms");
             startEnvelopePreview(envelope, rate);
             audioExecutor.execute(() -> {
                 try {
@@ -1183,15 +1315,24 @@ public final class MainActivity extends AppCompatActivity {
         main.removeCallbacks(finishSpeechRunnable);
         main.removeCallbacks(envelopePreviewTick);
         stopAudioTrack();
+        // A running fade-back is skipped here: pause/error must put the board
+        // back at full brightness immediately (no stuck-dark board).
+        SpeechRestore fading = takeFadeRestore();
         boolean wasSpeaking = speaking;
         speaking = false;
         setSpeechButtonsEnabled(true);
+        if (fading != null) {
+            if (restore) {
+                sendRestoreEffect(fading);
+            }
+            setSpeakStatus("");
+        }
         if (!wasSpeaking) {
             return;
         }
         setSpeakStatus("");
         if (restore) {
-            resumeAfterSpeech();
+            restorePreviousEffectNow();
         } else {
             speechResumeAnim = ANIM_NONE;
             speechRestore = null;
@@ -1201,6 +1342,11 @@ public final class MainActivity extends AppCompatActivity {
     private void stopAudioTrack() {
         AudioTrack track = audioTrack;
         audioTrack = null;
+        releaseTrack(track);
+    }
+
+    /** Stops and releases a track; tolerates already-stopped/released ones. */
+    private static void releaseTrack(AudioTrack track) {
         if (track == null) {
             return;
         }
@@ -1219,9 +1365,11 @@ public final class MainActivity extends AppCompatActivity {
     }
 
     /**
-     * Puts the board back on the effect that was running before the sound
-     * overlay. Uses the snapshot taken in {@link #prepareSpeech} rather than
-     * the current radio/animMode, which can drift while audio plays.
+     * Hands the effect that ran before the sound overlay back to the board
+     * after playback, but not abruptly: the snapshot comes back dark and a
+     * 1.2 s brightness ramp brings it up. Uses the snapshot taken in
+     * {@link #prepareSpeech} rather than the current radio/animMode, which can
+     * drift while audio plays.
      */
     private void resumeAfterSpeech() {
         SpeechRestore restore = speechRestore;
@@ -1229,24 +1377,153 @@ public final class MainActivity extends AppCompatActivity {
         int localMode = speechResumeAnim;
         speechResumeAnim = ANIM_NONE;
 
-        if (restore != null && restore.animated()) {
-            // The board was animating natively; it must accept native effects
-            // even if /info never told us so this run.
-            nativeEffects = true;
-            sendRestoreEffect(restore);
-            startPreview("flow".equals(restore.type) ? ANIM_FLOW : ANIM_BREATHE);
+        if (restore == null) {
+            ledRing.setColors(pixelColors);
             return;
         }
 
+        if (restore.animated()) {
+            // The board was animating natively; it must accept native effects
+            // even if /info never told us so this run.
+            nativeEffects = true;
+            startPreview("flow".equals(restore.type) ? ANIM_FLOW : ANIM_BREATHE);
+        } else {
+            ledRing.setColors(pixelColors);
+            // Firmware without native effects is driven by app frames; restart
+            // the loop the user had before speaking (it re-sends the static
+            // effect, so the ramp still brightens the right pixels).
+            if (!nativeEffects && localMode == ANIM_FLOW) {
+                startFlowAnim();
+            } else if (!nativeEffects && localMode == ANIM_BREATHE) {
+                startBreatheAnim();
+            }
+        }
+        fadeBackToPreviousEffect(restore);
+    }
+
+    /**
+     * Immediate variant of {@link #resumeAfterSpeech} for pause/destroy/errors:
+     * the snapshot is re-sent at full brightness with no ramp.
+     */
+    private void restorePreviousEffectNow() {
+        SpeechRestore restore = speechRestore;
+        speechRestore = null;
+        int localMode = speechResumeAnim;
+        speechResumeAnim = ANIM_NONE;
+
+        if (restore == null) {
+            return;
+        }
         ledRing.setColors(pixelColors);
-        // Firmware without native effects is driven by app frames; restart the
-        // loop the user had before speaking (it re-sends the static effect).
+        if (restore.animated()) {
+            nativeEffects = true;
+            sendRestoreEffect(restore);
+            startPreview("flow".equals(restore.type) ? ANIM_FLOW : ANIM_BREATHE);
+            selectEffectRadio(restore.type);
+            return;
+        }
         if (!nativeEffects && localMode == ANIM_FLOW) {
             startFlowAnim();
         } else if (!nativeEffects && localMode == ANIM_BREATHE) {
             startBreatheAnim();
         } else {
             sendBaseStatic("none");
+        }
+        selectEffectRadio(restore.type);
+    }
+
+    /**
+     * Cancels a running fade-back and returns the snapshot it still owes the
+     * board (null when no fade is in flight). Bumps {@link #speechGeneration}
+     * so the loop exits at its next step.
+     */
+    private SpeechRestore takeFadeRestore() {
+        speechGeneration++;
+        SpeechRestore pending = fadeRestore;
+        fadeRestore = null;
+        return pending;
+    }
+
+    /**
+     * Puts the previous effect back dark ({@code brightness 0}) and ramps it up
+     * in 10 steps of 120 ms on the speech executor. The effect is part of every
+     * step, so the animation is already running while the strip brightens; the
+     * last step is exactly the snapshot effect + brightness. {@code save} stays
+     * "none" so nothing is written to NVS. The loop stops as soon as
+     * {@link #speechGeneration} moves (pause, new clip), and those paths call
+     * {@link #takeFadeRestore()} to restore the snapshot instantly instead.
+     */
+    private void fadeBackToPreviousEffect(SpeechRestore restore) {
+        final int generation = ++speechGeneration;
+        final int target = clamp(restore.brightness, 0, 100);
+        lastEffectType = restore.type;
+        fadeRestore = restore;
+        speechExecutor.execute(() -> {
+            if (!sendFadeFrame(restore, 0, generation)) {
+                return;
+            }
+            for (int step = 1; step <= FADE_STEPS; step++) {
+                if (!sleepQuietly(FADE_STEP_MS) || generation != speechGeneration) {
+                    return; // pause / new clip restores the snapshot in full
+                }
+                int brightness = Math.round(target * step / (float) FADE_STEPS);
+                if (!sendFadeFrame(restore, brightness, generation)) {
+                    return;
+                }
+            }
+            fadeRestore = null;
+            main.post(() -> {
+                // The fade-back is the last step of the temporary sound overlay:
+                // hand the radio back to the restored effect without a new POST.
+                selectEffectRadio(restore.type);
+                setSpeakStatus("");
+            });
+        });
+    }
+
+    /** One ramp step, sent as a normal state POST so the API log stays readable. */
+    private boolean sendFadeFrame(SpeechRestore restore, int brightness, int generation) {
+        if (generation != speechGeneration) {
+            return false;
+        }
+        JSONObject body;
+        try {
+            body = restoreBody(restore, brightness, "none");
+        } catch (IllegalStateException e) {
+            return false;
+        }
+        // logApi touches views, so it hops to the UI thread; the POST itself
+        // stays on this (speech) executor.
+        final JSONObject frame = body;
+        main.post(() -> {
+            logRawBody(frame);
+            logApi("POST /api/v1/state " + describeBody(frame));
+        });
+        try {
+            JSONObject result = client.update(body);
+            int revision = result.optInt("revision", -1);
+            main.post(() -> {
+                logApi("200 rev " + revision);
+                if (revision >= 0) {
+                    lastRevision = revision;
+                    updateMeta(lastRevision);
+                }
+            });
+            return true;
+        } catch (Exception e) {
+            String message = errorMessage(e);
+            main.post(() -> logApi("ERR fade " + message));
+            return false;
+        }
+    }
+
+    private static boolean sleepQuietly(long ms) {
+        try {
+            Thread.sleep(ms);
+            return true;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return false;
         }
     }
 
@@ -1287,26 +1564,42 @@ public final class MainActivity extends AppCompatActivity {
 
     /** Re-sends the captured effect with its saved parameters (no UI lookups). */
     private void sendRestoreEffect(SpeechRestore restore) {
+        JSONObject body = restoreBody(restore, restore.brightness, "auto");
+        lastEffectType = restore.type;
+        logApi("restore " + restore.type + " (was overridden by sound)");
+        sendEffectUpdate(body);
+    }
+
+    /**
+     * Effect object with the snapshot's saved render parameters. Static effects
+     * carry nothing but the type: the board rejects {@code periodMs} outside
+     * 500..60000, so it must not be sent for a static restore.
+     */
+    private static JSONObject restoreEffect(SpeechRestore restore) throws JSONException {
+        JSONObject effect = new JSONObject().put("type", restore.type);
+        if ("flow".equals(restore.type)) {
+            effect.put("periodMs", restore.periodMs)
+                    .put("curve", restore.curve == null ? "linear" : restore.curve)
+                    .put("tail", restore.tail)
+                    .put("gamma", restore.gamma);
+        } else if ("breathe".equals(restore.type)) {
+            effect.put("periodMs", restore.periodMs)
+                    .put("curve", restore.curve == null ? "linear" : restore.curve)
+                    .put("minPercent", restore.minPercent)
+                    .put("maxPercent", restore.maxPercent);
+        }
+        return effect;
+    }
+
+    /** Body that puts the board back on the snapshot effect at {@code brightness}. */
+    private JSONObject restoreBody(SpeechRestore restore, int brightness, String save) {
         try {
-            JSONObject effect = new JSONObject()
-                    .put("type", restore.type)
-                    .put("periodMs", restore.periodMs)
-                    .put("curve", restore.curve == null ? "linear" : restore.curve);
-            if ("flow".equals(restore.type)) {
-                effect.put("tail", restore.tail).put("gamma", restore.gamma);
-            } else {
-                effect.put("minPercent", restore.minPercent)
-                        .put("maxPercent", restore.maxPercent);
-            }
-            JSONObject body = pixelsBody(restore.pixels, "auto");
-            body.put("on", true);
-            body.put("brightness", restore.brightness);
-            body.put("effect", effect);
-            lastEffectType = restore.type;
-            logApi("restore " + restore.type + " (was overridden by sound)");
-            sendEffectUpdate(body);
-        } catch (JSONException ignored) {
-            // Cannot happen with these keys.
+            return pixelsBody(restore.pixels, save)
+                    .put("on", true)
+                    .put("brightness", clamp(brightness, 0, 100))
+                    .put("effect", restoreEffect(restore));
+        } catch (JSONException e) {
+            throw new IllegalStateException(e);
         }
     }
 
@@ -1317,9 +1610,11 @@ public final class MainActivity extends AppCompatActivity {
         stopSpeech(true);
     }
 
+    /** Clip status is shown under the clip buttons in the sound-sync panel. */
     private void setSpeakStatus(String text) {
-        if (speakStatus != null) {
-            speakStatus.setText(text);
+        TextView view = speechStatus;
+        if (view != null) {
+            view.setText(text);
         }
     }
 

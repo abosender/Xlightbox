@@ -1,5 +1,7 @@
 package com.xlightbox.control;
 
+import android.util.Log;
+
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -34,6 +36,23 @@ public final class SpeechAudio {
     /** Default dynamics (0..100): sigmoid steepness around the speech median. */
     public static final int DYNAMICS_DEFAULT = 18;
 
+    /** Release time constant exposed to the settings dialog. */
+    public static final int RELEASE_DEFAULT_MS = 50;
+    public static final int RELEASE_MIN_MS = 10;
+    public static final int RELEASE_MAX_MS = 200;
+
+    /** Envelope log tag (shared with the app's API log). */
+    private static final String TAG_API = "XlightboxApi";
+
+    /**
+     * Contrast normalisation applied after the mapping: 2nd..98th percentile
+     * of the frame levels is stretched to 0..100.
+     */
+    private static final double RANGE_LOW_PCT = 2.0;
+    private static final double RANGE_HIGH_PCT = 98.0;
+    /** A percentile span narrower than this falls back to min/max. */
+    private static final double RANGE_MIN_SPAN = 8.0;
+
     /**
      * Frames quieter than this (dBFS) are ignored when estimating the speech
      * level, so pauses cannot drag the reference down.
@@ -45,12 +64,10 @@ public final class SpeechAudio {
     private static final double SIGMOID_K_MIN = 0.10;
     private static final double SIGMOID_K_SPAN = 0.20;
     /**
-     * Ballistics: fast attack, short release. The release is around one
-     * envelope frame, so gaps between words fall dark in 1-2 frames.
+     * Ballistics: fast 12 ms attack; the release is the app's Release setting
+     * (10..200 ms), so gaps between words fall dark at the user's pace.
      */
     private static final double ATTACK_MS = 12.0;
-    private static final double RELEASE_MS_MIN = 40.0;
-    private static final double RELEASE_MS_SPAN = 40.0;
 
     // ---- music mapping (per-frame peak, robust range, contrast curve) ----
 
@@ -62,9 +79,6 @@ public final class SpeechAudio {
     /** gamma = 1.15 .. 1.90 as dynamics goes 0 .. 100. */
     private static final double MUSIC_GAMMA_MIN = 1.15;
     private static final double MUSIC_GAMMA_SPAN = 0.75;
-    /** Music release: 30..60 ms (about one 60 ms frame; gaps fall fast). */
-    private static final double MUSIC_RELEASE_MS_MIN = 30.0;
-    private static final double MUSIC_RELEASE_MS_SPAN = 30.0;
 
     /**
      * Converts PCM into the firmware's brightness envelope.
@@ -84,19 +98,24 @@ public final class SpeechAudio {
      * average: small intonation changes are visible, quiet speech flattens
      * toward 0 and loud peaks saturate instead of clipping hard.
      *
-     * <p>A one-pole ballistic (attack 12 ms, release 40..80 ms) runs on the
-     * normalized value before quantising to 0..100.
+     * <p>A one-pole ballistic (attack 12 ms, release {@code releaseMs}) runs on
+     * the normalized value before quantising to 0..100. The quantised clip is
+     * then stretched so its 2nd..98th percentile covers the full 0..100 range
+     * (see {@link #normalizeRange}), which is what gives the strip real
+     * brightness contrast instead of a narrow band.
      *
      * <p>{@code frameMs} only grows (to 60/80/100 ms) when the clip is longer
      * than {@link #MAX_LEVELS} could cover at 40 ms, keeping the body small.
      *
      * @param dynamics 0 = gentle curve (k=0.10), 100 = sensitive (k=0.30)
+     * @param releaseMs release time constant in ms, clamped to 10..200
      */
-    public static Envelope buildEnvelope(float[] samples, int sampleRate, int dynamics) {
+    public static Envelope buildEnvelope(float[] samples, int sampleRate, int dynamics, int releaseMs) {
         if (samples == null || samples.length == 0 || sampleRate <= 0) {
             return new Envelope(new int[] {0}, FRAME_MS);
         }
         int dynamicsPct = Math.max(0, Math.min(100, dynamics));
+        double release = clampReleaseMs(releaseMs);
         int frameMs = frameMsFor(samples.length, sampleRate);
         int windowSamples = Math.max(1, Math.round(sampleRate * frameMs / 1000f));
         int windows = (int) Math.min(MAX_LEVELS, Math.max(1, Math.ceil(samples.length / (double) windowSamples)));
@@ -127,8 +146,7 @@ public final class SpeechAudio {
 
         double k = SIGMOID_K_MIN + SIGMOID_K_SPAN * dynamicsPct / 100.0;
         double attackAlpha = onePoleAlpha(frameMs, ATTACK_MS);
-        double releaseAlpha = onePoleAlpha(frameMs,
-                RELEASE_MS_MIN + RELEASE_MS_SPAN * dynamicsPct / 100.0);
+        double releaseAlpha = onePoleAlpha(frameMs, release);
 
         // Pass 2: relative sigmoid + ballistics.
         int[] levels = new int[windows];
@@ -143,6 +161,7 @@ public final class SpeechAudio {
 
         // Fade the tail so the strip is dark before we hand the effect back.
         fadeTail(levels);
+        normalizeRange(levels);
         return new Envelope(levels, frameMs);
     }
 
@@ -160,17 +179,21 @@ public final class SpeechAudio {
      *   level  = 100 * pow(x, gamma)
      * </pre>
      * gamma &gt; 1 pulls the median below 50 and makes accents pop while quiet
-     * notes fall toward black. Ballistics: attack 12 ms, release 30..60 ms.
-     * frameMs promotion, the 400-level cap and the 3-frame dark tail are shared
-     * with the speech path.
+     * notes fall toward black. Ballistics: attack 12 ms, release
+     * {@code releaseMs}. The range/contrast normalisation, frameMs promotion,
+     * the 400-level cap and the 3-frame dark tail are shared with the speech
+     * path.
      *
      * @param dynamics 0 = gentle contrast (gamma 1.15), 100 = strong (1.90)
+     * @param releaseMs release time constant in ms, clamped to 10..200
      */
-    public static Envelope buildMusicEnvelope(float[] samples, int sampleRate, int dynamics) {
+    public static Envelope buildMusicEnvelope(float[] samples, int sampleRate, int dynamics,
+            int releaseMs) {
         if (samples == null || samples.length == 0 || sampleRate <= 0) {
             return new Envelope(new int[] {0}, FRAME_MS);
         }
         int dynamicsPct = Math.max(0, Math.min(100, dynamics));
+        double release = clampReleaseMs(releaseMs);
         int frameMs = frameMsFor(samples.length, sampleRate);
         int windowSamples = Math.max(1, Math.round(sampleRate * frameMs / 1000f));
         int windows = (int) Math.min(MAX_LEVELS, Math.max(1, Math.ceil(samples.length / (double) windowSamples)));
@@ -200,8 +223,7 @@ public final class SpeechAudio {
         double range = hi - lo;
         double gamma = MUSIC_GAMMA_MIN + MUSIC_GAMMA_SPAN * dynamicsPct / 100.0;
         double attackAlpha = onePoleAlpha(frameMs, ATTACK_MS);
-        double releaseAlpha = onePoleAlpha(frameMs,
-                MUSIC_RELEASE_MS_MIN + MUSIC_RELEASE_MS_SPAN * dynamicsPct / 100.0);
+        double releaseAlpha = onePoleAlpha(frameMs, release);
 
         // Pass 2: range normalisation + contrast gamma + ballistics.
         int[] levels = new int[windows];
@@ -215,7 +237,57 @@ public final class SpeechAudio {
         }
 
         fadeTail(levels);
+        normalizeRange(levels);
         return new Envelope(levels, frameMs);
+    }
+
+    /**
+     * Stretches a finished envelope so it actually spans the firmware's full
+     * 0..100 range: the 2nd percentile maps to 0 and the 98th to 100.
+     *
+     * <p>Frames that are 0 (silence / gating, plus the dark tail) stay 0, so
+     * pauses are not lifted to mid grey. When the percentile span is narrower
+     * than 8 levels the clip's own min/max is used instead; a clip that is
+     * still degenerate is left untouched. Logs one line per clip so the range
+     * can be checked from logcat without dumping the array.
+     */
+    private static void normalizeRange(int[] levels) {
+        if (levels == null || levels.length == 0) {
+            return;
+        }
+        double[] sorted = new double[levels.length];
+        for (int i = 0; i < levels.length; i++) {
+            sorted[i] = levels[i];
+        }
+        Arrays.sort(sorted);
+        double hi = percentile(sorted, RANGE_HIGH_PCT);
+        double lo = percentile(sorted, RANGE_LOW_PCT);
+        if (hi - lo < RANGE_MIN_SPAN) {
+            hi = sorted[sorted.length - 1]; // fall back to the true extremes
+            lo = sorted[0];
+        }
+        double span = hi - lo;
+        if (span >= 1.0) {
+            for (int i = 0; i < levels.length; i++) {
+                if (levels[i] == 0) {
+                    continue; // already dark: keep silence dark
+                }
+                levels[i] = (int) Math.max(0, Math.min(100,
+                        Math.round(100.0 * (levels[i] - lo) / span)));
+            }
+        }
+        int min = 100;
+        int max = 0;
+        for (int level : levels) {
+            min = Math.min(min, level);
+            max = Math.max(max, level);
+        }
+        Log.d(TAG_API, "levels=" + levels.length + " min=" + min + " max=" + max);
+    }
+
+    /** Clamps a release time constant to the supported 10..200 ms range. */
+    private static double clampReleaseMs(int releaseMs) {
+        return Math.max(RELEASE_MIN_MS, Math.min(RELEASE_MAX_MS, releaseMs));
     }
 
     /**

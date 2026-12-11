@@ -20,6 +20,12 @@ ESP32-C3 SuperMini + 8 顆 WS2812 RGB 燈環。USB 5V 供電，開機先恢復�
 
 ![燈光設定頁面](docs/images/control-page.png)
 
+## 系統架構
+
+![系統架構：Android App → ESP32-C3 SoftAP → WS2812B 燈環](docs/images/architecture.png)
+
+Android 裝置加入 `Xlightbox` AP 後，用 HTTP API v1（JSON）控制板子；燈光效果由韌體在板上執行，App 只送設定。ESP32-C3 同時提供 Captive Portal 網頁與 BLE GATT（2.1.0 起），三種入口共用同一份 state 與 NVS 設定。圖中標示的供電、GPIO4 位準轉換與 330Ω 串接細節見 [接線設計](docs/hardware.md)。
+
 ## 從這裡開始
 
 1. 閱讀 [硬體接線與材料](docs/hardware.md)，開啟 [SVG 接線圖](hardware/wiring.svg)。
@@ -46,6 +52,7 @@ ESP32-C3 SuperMini + 8 顆 WS2812 RGB 燈環。USB 5V 供電，開機先恢復�
 | `tests/device_smoke.py` | 連上實板後的 HTTP／DNS／儲存測試 |
 | `tests/device_api_v1.py` | 新 API 的實板驗收與完整狀態恢復 |
 | `scripts/test_native.py` | 在電腦執行與韌體共用的 C++ 模型／解析器測試 |
+| `tools/sound_sync_calib.py`、`docs/sound-sync-calibration.md` | 聲音同步校正：脈衝時序、包絡保真度、音訊與燈光時間差（含無硬體 `--selftest`） |
 
 公開儲存庫包含原始碼、接線設計、文件與測試。韌體映像與 Android APK 發佈在 [Releases](https://github.com/abosender/Xlightbox/releases)，映像以公開範例密碼 `12345678` 建置。`dist/Xlightbox-firmware.zip` 是本機建置產物、不提交 Git；若你在 `include/secrets.h` 換過密碼，該套件就會含你的密碼，不要公開。`python scripts/package_source.py` 產生的原始碼套件則排除本機密碼與自動產生的網頁 header。
 
@@ -61,7 +68,7 @@ ESP32-C3 SuperMini + 8 顆 WS2812 RGB 燈環。USB 5V 供電，開機先恢復�
 
 韌體 2.0.0 起，App 連上 Xlightbox 後可呼叫 `GET /api/v1/info`、`GET /api/v1/state`、`POST /api/v1/state` 與 `POST /api/v1/save`。所有 8 顆可保持不同顏色並同步呼吸；只改指定 index 不影響其他顆。
 
-完整 App 位於 [`examples/android/`](examples/android/)，包含環形 LED 預覽、HSV 色環、隨機七彩、基本色、呼吸／流光曲線、tail gamma、固定式 API log，以及 3 段故事＋1 首測試音樂的 sound sync；建置與操作見 [`examples/android/README.md`](examples/android/README.md)。
+完整 App 位於 [`examples/android/`](examples/android/)，包含環形 LED 預覽、HSV 色環、隨機七彩、基本色、呼吸／流光曲線、tail gamma、固定式 API log，以及 3 段故事＋1 首測試音樂的 sound sync；Effect 的第四個模式 **Sound** 展開 Speech／Music 面板，內含 Dynamics 與 Release；包絡會正規化到 0–100，播完以約 1.2 秒漸亮回原效果。建置與操作見 [`examples/android/README.md`](examples/android/README.md)。
 
 ![Xlightbox Control 主畫面](examples/android/screenshots/app-main.png)
 
