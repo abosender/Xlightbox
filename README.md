@@ -48,7 +48,7 @@ Android 裝置加入 `Xlightbox` AP 後，用 HTTP API v1（JSON）控制板子�
 | `docs/api.md` | API 與運作設計 |
 | `docs/openapi.yaml` | 可匯入工具的 OpenAPI 3.0 規格 |
 | `docs/ble-api.md`、`docs/android-ble.md` | BLE 協定與 Android 配對／呼叫方式 |
-| `docs/android.md`、`examples/android/` | 完整 Android App「Xlightbox Control」（Java）與連線／權限說明 |
+| `docs/android.md`、`examples/android/` | 完整 Android App「Xlightbox Control」（Java，**唯一維護來源**）與連線／權限說明 |
 | `tests/test_ui.py` | 模擬 API 的瀏覽器操作測試 |
 | `tests/device_smoke.py` | 連上實板後的 HTTP／DNS／儲存測試 |
 | `tests/device_api_v1.py` | 新 API 的實板驗收與完整狀態恢復 |

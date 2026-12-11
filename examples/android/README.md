@@ -13,6 +13,8 @@ QCS8550 / Android 裝置上的 **Xlightbox 燈箱控制 App**。裝置已自動�
 
 主畫面：左側是 8 顆 LED 環形預覽與基本色，右側是亮度、電源與效果（Solid／Breathe／Flow）；上方狀態列顯示連線結果與 `rev · fw · deviceId`。
 
+> **唯一維護來源**：這個目錄（`Xlightbox/examples/android`）就是 App 的正式原始碼，建置與修改都在此進行。先前的獨立 repo `XlightboxApp` 已封存於 commit `63589df`，不再更新。
+
 ## 功能
 
 - 連線狀態列（綠=已連線、紅=未連線），顯示 **`rev · fw · deviceId`**；`rev` 是板子 state revision，`fw` 來自 `/api/v1/info`。
