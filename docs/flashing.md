@@ -4,11 +4,24 @@
 
 編譯前，複製 `include/secrets.example.h` 為 `include/secrets.h`，將 `XLIGHTBOX_AP_PASSWORD` 設為自己的 8～63 碼 ASCII 密碼。`secrets.h` 已排除於 Git 與原始碼套件；本機密碼不會隨公開原始碼上傳。修改密碼需重新編譯／燒錄才會套用至裝置。
 
+只想要現成映像時，直接下載 [Releases](https://github.com/abosender/Xlightbox/releases) 的 `Xlightbox-firmware.zip`（公開範例密碼 `12345678`），見方法一；改密碼或改程式才需要方法二、方法三。
+
 ## 接電腦之前
 
 先拔除外接 5V 電源及燈環線束，再用**可傳資料**的 USB 線把 SuperMini 接到電腦。不要同時接外部 5V 與電腦 USB；燒錄結束後拔除電腦 USB 再恢復燈環與外部供電。
 
-## 方法一：PlatformIO 原始碼專案
+## 方法一：下載 Release 預編譯映像
+
+到 [Releases](https://github.com/abosender/Xlightbox/releases) 下載 `Xlightbox-firmware.zip` 並解壓，在解壓資料夾開啟終端機：
+
+```powershell
+python -m pip install esptool==4.5.1
+python flash.py --port COM5
+```
+
+映像使用公開範例密碼 `12345678`；要換密碼請用方法二或方法三自行編譯。`SHA256SUMS.txt` 提供校驗碼。
+
+## 方法二：PlatformIO 原始碼專案
 
 安裝 VS Code 的 PlatformIO IDE，開啟含 `platformio.ini` 的專案資料夾，選擇 `xlightbox` 環境後 Build，再 Upload。或使用 PlatformIO CLI：
 
@@ -25,14 +38,16 @@ pio device monitor --port COM5 --baud 115200
 
 網頁由 `web/index.html` 在建置時嵌入 `include/web_page.h`；**不需要上傳檔案系統**。修改網頁後重新 Build/Upload 即可。不要直接修改自動產生的 header。
 
-## 方法二：直接燒錄已編譯檔
+## 方法三：自行編譯後直接燒錄
 
-先以 `pio run` 建置，會產生本機 `dist/Xlightbox-firmware.zip`；公開儲存庫不附含私人密碼的預編譯檔。解壓該套件，在解壓資料夾開啟終端機：
+先以 `pio run` 建置，會產生本機 `dist/Xlightbox-firmware.zip`。解壓該套件，在解壓資料夾開啟終端機：
 
 ```powershell
 python -m pip install esptool==4.5.1
 python flash.py --port COM5
 ```
+
+若你在 `secrets.h` 設了自己的密碼，這個套件就含該密碼，不要公開分享；Release 上的映像則固定使用公開範例密碼。
 
 燒錄不穩時改用 `python flash.py --port COM5 --baud 115200`。四個映像位置為：
 
@@ -45,7 +60,7 @@ python flash.py --port COM5
 
 此配置保留 `0x9000–0xDFFF` 的 NVS 區域，不執行整片擦除，因此使用相同分割區更新時可保留燈光設定。若板子先前裝過不同分割區的程式而造成 NVS 錯誤，才考慮 `python -m esptool --chip esp32c3 --port COM5 erase_flash` 後重燒；**此操作會清除舊設定**。
 
-`SHA256SUMS.txt` 提供二進位檔校驗碼。此套件與韌體含已設定的 Wi-Fi 密碼，不應把它當成沒有憑證的公開範例。
+`SHA256SUMS.txt` 提供二進位檔校驗碼。Release 版本以公開範例密碼建置，可安全公開；本機自行建置若改用私人密碼，就不要把該套件當成公開範例散布。
 
 ## 無法連線／沒有序列埠
 

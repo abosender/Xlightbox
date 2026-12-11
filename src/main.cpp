@@ -176,7 +176,7 @@ void fillState(JsonObject document, int code = 200) {
   }
 }
 void fillInfo(JsonObject document) {
-  document["apiVersion"] = 1; document["firmwareVersion"] = "2.2.2";
+  document["apiVersion"] = 1; document["firmwareVersion"] = "2.2.3";
   document["device"] = "Xlightbox"; document["deviceId"] = WiFi.softAPmacAddress();
   document["ledCount"] = light::kCount; document["maxOutput"] = config::kMaxOutput;
   document["maxRequestBytes"] = 2048; document["autoSaveMs"] = config::kAutoSaveMs;
@@ -404,7 +404,7 @@ void checkSerialStatus() {
            apConfig.ap.beacon_interval, int(powerResult), int(txPower),
            apAddress.c_str(), apMac.c_str());
   Serial.println(response);
-  Serial.printf("{\"firmwareVersion\":\"2.2.2\",\"bleReady\":%s,\"bleConnected\":%s,\"bleEncrypted\":%s}\n",
+  Serial.printf("{\"firmwareVersion\":\"2.2.3\",\"bleReady\":%s,\"bleConnected\":%s,\"bleEncrypted\":%s}\n",
                 lightble::ready() ? "true" : "false", lightble::connected() ? "true" : "false",
                 lightble::encrypted() ? "true" : "false");
 }

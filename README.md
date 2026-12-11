@@ -14,6 +14,7 @@ ESP32-C3 SuperMini + 8 顆 WS2812 RGB 燈環。USB 5V 供電，開機先恢復�
 - 韌體 2.2.0 新增 native `flow` 效果（`tail` 1～8 顆、`curve` 五種）與 breathe `curve`；2.2.1 起尾巴預設以 gamma 1.8 從 head（1.0）均勻衰減，`effect.gamma` 可在 0.5～3.0 間調整（1.0 為線性），head 永遠最亮。設定一次後由板子自行動畫，App 不需逐幀呼叫 API。
 - 韌體 2.2.2 新增暫存 `sound` 效果：App 把語音或音樂算好的亮度包絡（1～500 格、每格 0～100%、`frameMs` 20～100ms）一次送上，板子延後 `startDelayMs`（0～2000ms）後逐格播放，8 顆同步。App 內建 3 段故事與 1 首測試音樂；sound 不寫 NVS，`save` 一律視為 `none`。
 - 燈光關閉狀態也記住；開機後長按 BOOT 三秒可恢復暖黃預設。
+- 目前韌體版本 **2.2.3**；預編譯映像 `Xlightbox-firmware.zip` 與 Android App APK 見 [Releases](https://github.com/abosender/Xlightbox/releases)（映像使用公開範例密碼）。
 
 「一開機」指韌體開始執行後儘早點燈，仍有晶片啟動時間；燈光不等待 Wi-Fi 或手機連線。剛調整就斷電、尚未儲存的變更不會保留；以頁面的「已儲存」為準。[Espressif Preferences](https://docs.espressif.com/projects/arduino-esp32/en/latest/api/preferences.html)提供掉電後保留設定的 NVS 功能。
 
@@ -46,7 +47,7 @@ ESP32-C3 SuperMini + 8 顆 WS2812 RGB 燈環。USB 5V 供電，開機先恢復�
 | `tests/device_api_v1.py` | 新 API 的實板驗收與完整狀態恢復 |
 | `scripts/test_native.py` | 在電腦執行與韌體共用的 C++ 模型／解析器測試 |
 
-公開儲存庫包含原始碼、接線設計、文件與測試。建置後的 `dist/Xlightbox-firmware.zip` 含編譯時使用的 Wi-Fi 密碼，因此留在本機、不提交 Git。`python scripts/package_source.py` 產生的原始碼套件則排除本機密碼與自動產生的網頁 header。
+公開儲存庫包含原始碼、接線設計、文件與測試。韌體映像與 Android APK 發佈在 [Releases](https://github.com/abosender/Xlightbox/releases)，映像以公開範例密碼 `12345678` 建置。`dist/Xlightbox-firmware.zip` 是本機建置產物、不提交 Git；若你在 `include/secrets.h` 換過密碼，該套件就會含你的密碼，不要公開。`python scripts/package_source.py` 產生的原始碼套件則排除本機密碼與自動產生的網頁 header。
 
 ## Captive Portal 的邊界
 
