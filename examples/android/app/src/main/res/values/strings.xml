@@ -53,6 +53,9 @@
     <string name="speak_loading">Loading story…</string>
     <string name="speak_loading_music">Loading music…</string>
     <string name="speech_dynamics">Dynamics</string>
+    <string name="calibration_status_loading">讀取校正值…</string>
+    <string name="calibration_status_calibrated">已校正 · Dynamics %1$d · Release %2$d ms</string>
+    <string name="calibration_status_unset">未校正 · 使用預設 %1$d / %2$d ms — 請執行 calibration tool</string>
     <string name="note_no_tts">預錄音檔，無 TTS／模型</string>
 
     <string-array name="speech_phrases">

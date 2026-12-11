@@ -31,6 +31,10 @@ public final class XlightboxClient {
         return request("GET", "/api/v1/info", null);
     }
 
+    public JSONObject calibration() throws IOException {
+        return request("GET", "/api/v1/calibration", null);
+    }
+
     public JSONObject state() throws IOException {
         return request("GET", "/api/v1/state", null);
     }

@@ -2,7 +2,7 @@
 
 QCS8550 / Android 裝置上的 **Xlightbox 燈箱控制 App**。裝置已自動連上 ESP32 的
 `Xlightbox` Wi-Fi AP 後，App 直接呼叫板子的 HTTP API v1（`http://192.168.4.1`）
-控制 8 顆 WS2812 的顏色、總亮度、電源、呼吸、流光與語音／音樂同步。Sound 是 Effect 的第四個模式（Solid／Breathe／Flow／Sound），選到它才展開 Sound sync 面板（Speak、Music test、Dynamics、Release）。
+控制 8 顆 WS2812 的顏色、總亮度、電源、呼吸、流光與語音／音樂同步。Sound 是 Effect 的第四個模式（Solid／Breathe／Flow／Sound），選到它才展開 Sound sync 面板（Speak、Music test，以及韌體回報的 **唯讀** Dynamics／Release）。
 
 - 語言：**Java**（無 Kotlin、無 Compose）
 - 建置：Gradle 8.13 + Android Gradle Plugin 8.13.1
@@ -26,7 +26,7 @@ QCS8550 / Android 裝置上的 **Xlightbox 燈箱控制 App**。裝置已自動�
 - **呼吸曲線**用下拉選單：Linear、Ease In、Ease Out、Ease In-Out、Cosine；週期 0.5–5 秒（預設 **1.5**）、最暗/最亮 %（預設 **0/100**）、曲線預設 **Cosine**。
 - **流光（彗星）**：頭端最亮、後方尾巴漸暗，沿 0→1→2→… 繞行；每圈 0.5–5 秒（預設 **1.0**）、Trail length 1–8 顆（預設 **4**）、Tail gamma 0.5–3.0（預設 **0.9**）、曲線預設 **Linear**。
 - 「重新連線」。
-- **Sound sync 面板**：Effect 選 **Sound** 時展開，內含 **Speak**、**Music test**、**Dynamics**（0–100，預設 **18%**）與 **Release**（10–200 ms，預設 **50 ms**）。選 Sound 只切換面板，**不會**送 effect 給板子。
+- **Sound sync 面板**：Effect 選 **Sound** 時展開，內含 **Speak**、**Music test**、校正狀態與 **唯讀**的 Dynamics／Release。這兩個值由板子的 `GET /api/v1/calibration` 提供（`calibration tool` 量測後寫入），App 不提供手動調整；未校正時顯示警告並用預設 18／50。選 Sound 只切換面板，**不會**送 effect 給板子。
 - **Speech／Music**：3 段預錄故事（APK 內建 WAV）+ **Music test**（《The Entertainer》20 秒，公有領域）→ 韌體 `sound` 包絡，語音／音樂與燈光同步。無 TTS、無模型檔、不需要 adb push。
 - 包絡會**正規化到 0–100**，暗音與重音的亮度落差明顯；播放結束後以約 **1.2 秒漸亮**回到播放前的效果與亮度，再繼續原本的動畫。
 - 右側底部 **API log**：預設隱藏，勾選 **Show API log** 才顯示；固定 footer、深色面板、自動捲到最新。顯示最後 10 筆 GET/POST、effect 數值與 HTTP 狀態/revision；pixels/levels 只記數量，避免洗版。
@@ -83,22 +83,22 @@ implementation 'com.github.antonpopoff:colorwheel:1.1.13'   // Maven Central, MI
 - **語音／故事包絡**（相對平均音量）：
   40 ms 窗 RMS → dBFS；`speechDb = median(高於 −55 dBFS 的逐格 db)`；
   `rel = db − speechDb`；`k = 0.10 + 0.20*D/100`；`level = 100/(1+exp(−k*rel))`；
-  `rel < −18 dB → 0`；attack 12 ms、release 由設定頁的 **Release** 決定（10–200 ms）；
+  `rel < −18 dB → 0`；attack 12 ms、release 用板子校正值的 **Release**（10–200 ms）；
   尾端 3 格歸零、400 格上限（必要時 `frameMs` 加到 60/80/100 ms）。
 - **音樂包絡**（peak/動態範圍）：
   每格 peak（非 RMS）→ dBFS；取 **5–95 百分位** 當動態範圍（至少 6 dB）；
   `x = clamp((peakDb − lo)/(hi − lo), 0, 1)`；`gamma = 1.15 + 0.75*D/100`；
-  `level = 100*x^gamma`；attack 12 ms、release 同樣由 **Release** 設定；
+  `level = 100*x^gamma`；attack 12 ms、release 同樣用板子校正值的 Release；
   同樣 3 格尾端、400 格上限。這讓鋼琴的暗音更暗、重音打到 100，不會一直停在 50。
 - **正規化**：兩條路徑算完後，以 2–98 百分位映射到 **0–100**（間距不足時改用最大／最小值，靜音格保持 0），
   所以同一段音訊一定用得到 0 與 100，不會擠在中間亮度。
-- **Dynamics**（0–100，預設 **18**）：語音路徑調中段靈敏度 `k`；音樂路徑調對比 `gamma`。
-- **Release**（10–200 ms，預設 **50**）：只影響下一次 Speak／Music test；release 不再跟著 Dynamics。
-  兩者都只改本機算出的包絡，**不會**單獨送 board 請求，也不需要更新韌體。
+- **Dynamics**（0–100）與 **Release**（10–200 ms）**存在板子上**（韌體 2.3.0 的 `GET/POST /api/v1/calibration`，NVS 保存），由 `tools/sound_sync_calib.py` 量測後寫入；App 只讀取顯示，滑桿灰化不可拖動。
+- 校正狀態：`已校正 · Dynamics 24 · Release 34 ms`（綠字）或 `未校正 · 使用預設 18 / 50 ms — 請執行 calibration tool`（警示色）。未校正仍可播放。
+- 兩者只影響本機算出的包絡，**不會**單獨送 sound 之外的請求。
 
 ### 使用
 
-Effect 選 **Sound** 後，下方面板有 **Speak**、**Music test**、狀態文字、**Dynamics** 與 **Release**：
+Effect 選 **Sound** 後，下方面板有 **Speak**、**Music test**、狀態文字、校正狀態與唯讀的 **Dynamics**／**Release**：
 
 - 按 **Speak**：隨機挑 `story_0..2.wav` 之一 → 背景解碼 + 算包絡 → POST
   `{"on":true,"brightness":N,"effect":{"type":"sound","frameMs":40,"levels":[...],
@@ -117,6 +117,21 @@ Effect 選 **Sound** 後，下方面板有 **Speak**、**Music test**、狀態�
 ![API log](screenshots/app-api-log.png)
 
 API log 固定在右側底部、預設隱藏；圖中為 Music test 播放中的 `sound` POST 摘要（`levels` 只顯示數量）。
+
+### 校正 Dynamics／Release
+
+這兩個值存在板子上（韌體 2.3.0 的 `GET/POST /api/v1/calibration`），由校正工具量測後寫入；App 只讀取顯示：
+
+```bash
+cd ../Xlightbox
+python3 tools/sound_sync_calib.py --selftest
+python3 tools/sound_sync_calib.py envelope --adb 3be7a082 --out dist/calib --apply
+# 或直接指定，reset 回預設
+python3 tools/sound_sync_calib.py apply --adb 3be7a082 --dynamics 24 --release 34
+python3 tools/sound_sync_calib.py apply --adb 3be7a082 --reset
+```
+
+量測設定、判讀與建議值的決策表見 `../../docs/sound-sync-calibration.md`。
 
 ## 建置
 
@@ -146,7 +161,7 @@ App 不會主動連 Wi-Fi；前提是裝置已加入 `Xlightbox` AP（本機 IP 
 | 項目 | 值 |
 |---|---|
 | Base URL | `http://192.168.4.1`（寫死，透過已連線的 AP 路由） |
-| 端點 | `GET /api/v1/info`、`GET/POST /api/v1/state`、`POST /api/v1/save` |
+| 端點 | `GET /api/v1/info`、`GET/POST /api/v1/state`、`POST /api/v1/save`、`GET /api/v1/calibration` |
 | 傳輸 | `HttpURLConnection`，connect 3s / read 5s，固定 `Content-Length`，body ≤ 2048 bytes |
 | 執行緒 | 單一 `ExecutorService` 序列化請求，結果回主執行緒更新 UI |
 | 動畫 | 2.2.0+ 送一次 effect、板子 native 20ms；舊韌體預覽 60fps + 網路約 60ms/frame |

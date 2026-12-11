@@ -162,6 +162,7 @@ public final class MainActivity extends AppCompatActivity {
     private TextView dynamicsLabel;
     private SeekBar releaseSeek;
     private TextView releaseLabel;
+    private TextView calibrationStatus;
 
     private String deviceId = "";
     private String firmwareVersion = "";
@@ -192,8 +193,15 @@ public final class MainActivity extends AppCompatActivity {
     private volatile long soundPlayMs;
     private boolean speaking = false;
     private int speechBrightness = 100;
-    private int speechDynamics = SpeechAudio.DYNAMICS_DEFAULT;
-    private int releaseMs = SpeechAudio.RELEASE_DEFAULT_MS;
+    /** Board calibration (firmware 2.3.0+); sliders only display these. */
+    private int calibrationDynamics = SpeechAudio.DYNAMICS_DEFAULT;
+    private int calibrationReleaseMs = SpeechAudio.RELEASE_DEFAULT_MS;
+    private boolean calibrationSet = false;
+    /** True while a calibration fetch is in flight (guards duplicate requests). */
+    private boolean calibrationLoading = false;
+    /** Set when the link dropped so the reconnect can re-read calibration. */
+    private boolean calibrationDirty = false;
+    private boolean connected = false;
     private int speechResumeAnim = ANIM_NONE;
     /** Board effect captured before the temporary sound overlay (see prepareSpeech). */
     private SpeechRestore speechRestore;
@@ -322,6 +330,7 @@ public final class MainActivity extends AppCompatActivity {
         dynamicsLabel = findViewById(R.id.dynamicsLabel);
         releaseSeek = findViewById(R.id.releaseSeek);
         releaseLabel = findViewById(R.id.releaseLabel);
+        calibrationStatus = findViewById(R.id.calibrationStatus);
     }
 
     private void buildPresetColors() {
@@ -367,8 +376,7 @@ public final class MainActivity extends AppCompatActivity {
         flowGamma = DEFAULT_FLOW_GAMMA;
         gammaSeek.setProgress(progressOfGamma(flowGamma));
         gammaLabel.setText(formatGamma(flowGamma));
-        speechDynamics = SpeechAudio.DYNAMICS_DEFAULT;
-        releaseMs = SpeechAudio.RELEASE_DEFAULT_MS;
+        applyCalibrationDefaults();
         suppressPowerCallback = true;
         powerSwitch.setChecked(true);
         suppressPowerCallback = false;
@@ -512,30 +520,13 @@ public final class MainActivity extends AppCompatActivity {
         randomButton.setOnClickListener(v -> applyRandomRainbow());
         reconnectButton.setOnClickListener(v -> loadInitialState());
 
-        // Sound-sync panel knobs: local-only; values reach the board on the
-        // next Speak / Music test.
-        dynamicsSeek.setProgress(clamp(speechDynamics, 0, 100));
-        dynamicsLabel.setText(speechDynamics + "%");
-        releaseSeek.setProgress(clamp(releaseMs - SpeechAudio.RELEASE_MIN_MS, 0,
-                SpeechAudio.RELEASE_MAX_MS - SpeechAudio.RELEASE_MIN_MS));
-        releaseLabel.setText(releaseMs + " ms");
-
-        dynamicsSeek.setOnSeekBarChangeListener(new SimpleSeekListener() {
-            @Override
-            public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
-                speechDynamics = clamp(progress, 0, 100);
-                dynamicsLabel.setText(speechDynamics + "%");
-            }
-        });
-
-        releaseSeek.setOnSeekBarChangeListener(new SimpleSeekListener() {
-            @Override
-            public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
-                releaseMs = clamp(SpeechAudio.RELEASE_MIN_MS + progress,
-                        SpeechAudio.RELEASE_MIN_MS, SpeechAudio.RELEASE_MAX_MS);
-                releaseLabel.setText(releaseMs + " ms");
-            }
-        });
+        // Sound-sync panel: Dynamics / Release are board calibration values
+        // (firmware 2.3.0+). The sliders only display them - read-only.
+        dynamicsSeek.setEnabled(false);
+        dynamicsSeek.setAlpha(0.4f);
+        releaseSeek.setEnabled(false);
+        releaseSeek.setAlpha(0.4f);
+        showCalibrationOnSliders();
 
         speakButton.setOnClickListener(v -> speak());
         musicButton.setOnClickListener(v -> playMusic());
@@ -861,11 +852,160 @@ public final class MainActivity extends AppCompatActivity {
         }
     }
 
+    // ---------------------------------------------------------------- calibration
+
+    /** One reading from {@code GET /api/v1/calibration} (firmware 2.3.0+). */
+    private static final class Calibration {
+        final boolean calibrated;
+        final int dynamics;
+        final int releaseMs;
+
+        Calibration(boolean calibrated, int dynamics, int releaseMs) {
+            this.calibrated = calibrated;
+            this.dynamics = dynamics;
+            this.releaseMs = releaseMs;
+        }
+    }
+
+    /** Envelope dynamics: the board's value when calibrated, else the default. */
+    private int effectiveDynamics() {
+        return calibrationSet ? calibrationDynamics : SpeechAudio.DYNAMICS_DEFAULT;
+    }
+
+    /** Envelope release: the board's value when calibrated, else the default. */
+    private int effectiveReleaseMs() {
+        return calibrationSet ? calibrationReleaseMs : SpeechAudio.RELEASE_DEFAULT_MS;
+    }
+
+    /** Reads {@code sound.calibration} out of an /api/v1/info body, if present. */
+    private static Calibration calibrationFromInfo(JSONObject info) {
+        if (info == null) {
+            return null;
+        }
+        JSONObject sound = info.optJSONObject("sound");
+        return sound == null ? null : parseCalibration(sound.optJSONObject("calibration"));
+    }
+
+    private static Calibration parseCalibration(JSONObject calibration) {
+        if (calibration == null) {
+            return null;
+        }
+        int dynamics = calibration.optInt("dynamics", -1);
+        int releaseMs = calibration.optInt("releaseMs", -1);
+        if (dynamics < 0 || releaseMs < 0) {
+            return null;
+        }
+        return new Calibration(calibration.optBoolean("calibrated", false), dynamics, releaseMs);
+    }
+
+    /**
+     * Blocking calibration read for the executor thread: /info's
+     * {@code sound.calibration} first, {@code GET /api/v1/calibration} as the
+     * fallback. Returns null when the board predates 2.3.0.
+     */
+    private Calibration readCalibration(JSONObject info) {
+        Calibration calibration = calibrationFromInfo(info);
+        if (calibration != null) {
+            return calibration;
+        }
+        try {
+            return parseCalibration(client.calibration());
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    /** Resets the panel to the documented defaults and marks it "loading". */
+    private void applyCalibrationDefaults() {
+        calibrationSet = false;
+        calibrationDynamics = SpeechAudio.DYNAMICS_DEFAULT;
+        calibrationReleaseMs = SpeechAudio.RELEASE_DEFAULT_MS;
+        showCalibrationOnSliders();
+        setCalibrationStatusLoading();
+    }
+
+    /** Mirrors the calibration into the read-only sliders + value labels. */
+    private void showCalibrationOnSliders() {
+        dynamicsSeek.setProgress(clamp(calibrationDynamics, 0, 100));
+        dynamicsLabel.setText(calibrationDynamics + "%");
+        releaseSeek.setProgress(clamp(calibrationReleaseMs - SpeechAudio.RELEASE_MIN_MS, 0,
+                SpeechAudio.RELEASE_MAX_MS - SpeechAudio.RELEASE_MIN_MS));
+        releaseLabel.setText(calibrationReleaseMs + " ms");
+    }
+
+    private void setCalibrationStatusLoading() {
+        if (calibrationStatus == null) {
+            return;
+        }
+        calibrationStatus.setText(R.string.calibration_status_loading);
+        calibrationStatus.setTextColor(getColor(R.color.text_secondary));
+    }
+
+    /**
+     * Applies a calibration reading (main thread). A null reading means the
+     * board does not expose one (pre-2.3.0): defaults + warning, playback stays
+     * enabled.
+     */
+    private void applyCalibration(Calibration calibration) {
+        calibrationLoading = false;
+        calibrationDirty = false;
+        calibrationSet = calibration != null && calibration.calibrated;
+        if (calibrationSet) {
+            calibrationDynamics = calibration.dynamics;
+            calibrationReleaseMs = calibration.releaseMs;
+        } else {
+            calibrationDynamics = SpeechAudio.DYNAMICS_DEFAULT;
+            calibrationReleaseMs = SpeechAudio.RELEASE_DEFAULT_MS;
+        }
+        showCalibrationOnSliders();
+        if (calibrationSet) {
+            calibrationStatus.setText(getString(R.string.calibration_status_calibrated,
+                    calibrationDynamics, calibrationReleaseMs));
+            calibrationStatus.setTextColor(getColor(R.color.good));
+            logApi("calibration: dynamics=" + calibrationDynamics
+                    + " release=" + calibrationReleaseMs + "ms");
+        } else {
+            calibrationStatus.setText(getString(R.string.calibration_status_unset,
+                    SpeechAudio.DYNAMICS_DEFAULT, SpeechAudio.RELEASE_DEFAULT_MS));
+            calibrationStatus.setTextColor(getColor(R.color.warn));
+            logApi(calibration == null
+                    ? "calibration: unsupported (fw < 2.3.0), defaults"
+                    : "calibration: not calibrated, defaults");
+        }
+    }
+
+    /** Re-reads the calibration after the link comes back. */
+    private void refreshCalibration() {
+        if (calibrationLoading) {
+            return;
+        }
+        calibrationLoading = true;
+        setCalibrationStatusLoading();
+        executor.execute(() -> {
+            JSONObject info = null;
+            try {
+                info = client.info();
+            } catch (Exception ignored) {
+                // Fall through to /calibration.
+            }
+            Calibration calibration = readCalibration(info);
+            JSONObject finalInfo = info;
+            main.post(() -> {
+                if (finalInfo != null) {
+                    applyInfo(finalInfo);
+                }
+                applyCalibration(calibration);
+            });
+        });
+    }
+
     // ---------------------------------------------------------------- state sync
 
     private void loadInitialState() {
         setChecking();
-        logApi("GET /api/v1/info + /api/v1/state");
+        calibrationLoading = true;
+        setCalibrationStatusLoading();
+        logApi("GET /api/v1/info + /api/v1/state (+ calibration)");
         executor.execute(() -> {
             try {
                 JSONObject info = null;
@@ -874,13 +1014,16 @@ public final class MainActivity extends AppCompatActivity {
                 } catch (Exception ignored) {
                     // info is optional; state is the source of truth.
                 }
+                Calibration calibration = readCalibration(info);
                 JSONObject state = client.state();
                 JSONObject finalInfo = info;
+                Calibration finalCalibration = calibration;
                 main.post(() -> {
                     logApi("200 info + state rev " + state.optInt("revision", -1));
                     if (finalInfo != null) {
                         applyInfo(finalInfo);
                     }
+                    applyCalibration(finalCalibration);
                     applyState(state);
                 });
             } catch (Exception e) {
@@ -1068,8 +1211,10 @@ public final class MainActivity extends AppCompatActivity {
         if (speaking || !prepareSpeech(loadingStatus)) {
             return;
         }
-        final int dynamics = speechDynamics;
-        final int release = releaseMs;
+        // Envelope follows the board's calibration; uncalibrated boards use the
+        // documented defaults (playback stays enabled).
+        final int dynamics = effectiveDynamics();
+        final int release = effectiveReleaseMs();
         if (!logLabel.isEmpty()) {
             logApi(logLabel);
         }
@@ -1829,12 +1974,20 @@ public final class MainActivity extends AppCompatActivity {
     }
 
     private void setConnected(boolean connected) {
+        boolean wasConnected = this.connected;
+        this.connected = connected;
         statusDot.setBackgroundTintList(ColorStateList.valueOf(
                 connected ? 0xFF4CD07D : 0xFFFF5C5C));
         statusText.setText(connected ? R.string.status_connected : R.string.status_disconnected);
+        if (!connected) {
+            calibrationDirty = true;
+        } else if (!wasConnected && calibrationDirty) {
+            refreshCalibration();
+        }
     }
 
     private void onNetworkError(Exception e) {
+        calibrationDirty = true;
         setConnected(false);
         if (e instanceof XlightboxHttpException) {
             toast(errorMessage(e));
