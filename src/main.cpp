@@ -41,7 +41,7 @@ void markChanged() {
 void applyState(const LightState &next, light::SavePolicy policy) {
   autoSaveEnabled = policy != light::SavePolicy::None;
   if (!light::equal(next, state)) {
-    if (!light::sameEffect(next, state) || (!state.on && next.on)) {
+    if (next.effect != state.effect || (!state.on && next.on)) {
       effectPhaseMs = 0;
       effectTick = millis();
     }
@@ -54,7 +54,7 @@ void animateLight() {
   const uint32_t now = millis();
   const uint32_t elapsed = now - effectTick;
   effectTick = now;
-  if (!state.on || state.effect != light::Effect::Breathe) return;
+  if (!state.on || state.effect == light::Effect::Static) return;
   effectPhaseMs = light::advancePhase(effectPhaseMs, elapsed, state.periodMs);
   if (uint32_t(now - lastFrame) < 20) return;
   lastFrame = now;
@@ -148,9 +148,12 @@ void fillState(JsonObject document, int code = 200) {
     pixel["index"] = i; pixel["color"] = color;
   }
   JsonObject effect = document.createNestedObject("effect");
-  effect["type"] = state.effect == light::Effect::Breathe ? "breathe" : "static";
+  effect["type"] = state.effect == light::Effect::Breathe ? "breathe" :
+                   (state.effect == light::Effect::Flow ? "flow" : "static");
   effect["periodMs"] = state.periodMs;
   effect["minPercent"] = state.minPercent; effect["maxPercent"] = state.maxPercent;
+  effect["tail"] = state.tail; effect["curve"] = light::curveName(state.curve);
+  effect["gamma"] = light::tailGamma(state);
   document["saved"] = !dirty && storageOk; document["storageOk"] = storageOk;
   document["savePolicy"] = autoSaveEnabled ? "auto" : "none";
   document["maxOutput"] = config::kMaxOutput;
@@ -162,14 +165,23 @@ void fillState(JsonObject document, int code = 200) {
   }
 }
 void fillInfo(JsonObject document) {
-  document["apiVersion"] = 1; document["firmwareVersion"] = "2.1.0";
+  document["apiVersion"] = 1; document["firmwareVersion"] = "2.2.1";
   document["device"] = "Xlightbox"; document["deviceId"] = WiFi.softAPmacAddress();
   document["ledCount"] = light::kCount; document["maxOutput"] = config::kMaxOutput;
   document["maxRequestBytes"] = 2048; document["autoSaveMs"] = config::kAutoSaveMs;
-  JsonArray effects = document.createNestedArray("effects"); effects.add("static"); effects.add("breathe");
+  JsonArray effects = document.createNestedArray("effects"); effects.add("static"); effects.add("breathe"); effects.add("flow");
   JsonObject breathing = document.createNestedObject("breathe");
   breathing["minPeriodMs"] = light::kMinPeriod; breathing["maxPeriodMs"] = light::kMaxPeriod;
   breathing["synchronized"] = true;
+  JsonObject flow = document.createNestedObject("flow");
+  flow["minPeriodMs"] = light::kMinPeriod; flow["maxPeriodMs"] = light::kMaxPeriod;
+  flow["maxTail"] = light::kCount;
+  JsonObject gamma = flow.createNestedObject("gamma");
+  gamma["min"] = light::kMinTailGamma; gamma["max"] = light::kMaxTailGamma;
+  gamma["default"] = light::kDefaultGammaQ / 50.0;
+  JsonArray curves = document.createNestedArray("curves");
+  curves.add("linear"); curves.add("easeIn"); curves.add("easeOut");
+  curves.add("easeInOut"); curves.add("cosine");
   JsonArray transports = document.createNestedArray("transports");
   transports.add("wifi"); transports.add("ble");
   JsonObject ble = document.createNestedObject("ble");
@@ -183,7 +195,7 @@ void apiState(int code = 200) {
   sendJson(document, code);
 }
 void apiInfo() {
-  DynamicJsonDocument document(1536);
+  DynamicJsonDocument document(2048);
   fillInfo(document.to<JsonObject>());
   sendJson(document);
 }
@@ -372,7 +384,7 @@ void checkSerialStatus() {
            apConfig.ap.beacon_interval, int(powerResult), int(txPower),
            apAddress.c_str(), apMac.c_str());
   Serial.println(response);
-  Serial.printf("{\"firmwareVersion\":\"2.1.0\",\"bleReady\":%s,\"bleConnected\":%s,\"bleEncrypted\":%s}\n",
+  Serial.printf("{\"firmwareVersion\":\"2.2.1\",\"bleReady\":%s,\"bleConnected\":%s,\"bleEncrypted\":%s}\n",
                 lightble::ready() ? "true" : "false", lightble::connected() ? "true" : "false",
                 lightble::encrypted() ? "true" : "false");
 }
@@ -388,10 +400,12 @@ void setup() {
   storageOk = storageReady;
   if (storageReady) {
     if (preferences.isKey("state_v2")) {
-      light::Record stored{};
-      if (preferences.getBytesLength("state_v2") == stored.size() &&
-          preferences.getBytes("state_v2", stored.data(), stored.size()) == stored.size() &&
-          light::decode(stored, state)) {
+      const size_t length = preferences.getBytesLength("state_v2");
+      uint8_t stored[light::kRecordSize]{};
+      if ((length == light::kRecordSize || length == light::kRecordSizeV3 ||
+           length == light::kRecordSizeV2) &&
+          preferences.getBytes("state_v2", stored, length) == length &&
+          light::decode(stored, length, state)) {
         savedState = state; hasSavedState = true;
       }
     } else {

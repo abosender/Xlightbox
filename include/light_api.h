@@ -38,6 +38,25 @@ inline bool stringIs(JsonVariantConst value, const char *expected) {
   const JsonString actual = value.as<JsonString>();
   return actual.size() == std::strlen(expected) && !std::memcmp(actual.c_str(), expected, actual.size());
 }
+inline bool parseCurve(JsonVariantConst value, Curve &out) {
+  if (stringIs(value, "linear")) out = Curve::Linear;
+  else if (stringIs(value, "easeIn")) out = Curve::EaseIn;
+  else if (stringIs(value, "easeOut")) out = Curve::EaseOut;
+  else if (stringIs(value, "easeInOut")) out = Curve::EaseInOut;
+  else if (stringIs(value, "cosine")) out = Curve::Cosine;
+  else return false;
+  return true;
+}
+inline const char *curveName(Curve curve) {
+  switch (curve) {
+    case Curve::Linear: return "linear";
+    case Curve::EaseIn: return "easeIn";
+    case Curve::EaseOut: return "easeOut";
+    case Curve::EaseInOut: return "easeInOut";
+    case Curve::Cosine:
+    default: return "cosine";
+  }
+}
 // The parser validates a copy; callers commit only on success.
 inline const char *parseUpdate(JsonVariantConst root, const State &current,
                                State &out, SavePolicy &save) {
@@ -97,12 +116,15 @@ inline const char *parseUpdate(JsonVariantConst root, const State &current,
       const char *key = pair.key().c_str();
       if (pair.key().size() != std::strlen(key)) return "invalid effect field name";
       if (std::strcmp(key, "type") && std::strcmp(key, "periodMs") &&
-          std::strcmp(key, "minPercent") && std::strcmp(key, "maxPercent")) return "unknown effect field";
+          std::strcmp(key, "minPercent") && std::strcmp(key, "maxPercent") &&
+          std::strcmp(key, "tail") && std::strcmp(key, "curve") &&
+          std::strcmp(key, "gamma")) return "unknown effect field";
     }
     if (!effect["type"].is<const char *>()) return "effect.type is required";
     if (stringIs(effect["type"], "static")) next.effect = Effect::Static;
     else if (stringIs(effect["type"], "breathe")) next.effect = Effect::Breathe;
-    else return "effect.type must be static or breathe";
+    else if (stringIs(effect["type"], "flow")) next.effect = Effect::Flow;
+    else return "effect.type must be static, breathe or flow";
     if (effect.containsKey("periodMs")) {
       if (!effect["periodMs"].is<uint32_t>() || effect["periodMs"].as<uint32_t>() < kMinPeriod ||
           effect["periodMs"].as<uint32_t>() > kMaxPeriod) return "periodMs must be an integer in 500..60000";
@@ -117,7 +139,30 @@ inline const char *parseUpdate(JsonVariantConst root, const State &current,
       }
     }
     if (next.minPercent > next.maxPercent) return "minPercent must not exceed maxPercent";
+    if (effect.containsKey("tail")) {
+      if (!effect["tail"].is<unsigned>() || effect["tail"].as<unsigned>() < 1 ||
+          effect["tail"].as<unsigned>() > kCount) return "tail must be an integer in 1..8";
+      next.tail = effect["tail"].as<unsigned>();
+    }
+    if (effect.containsKey("curve")) {
+      Curve curve;
+      if (!parseCurve(effect["curve"], curve))
+        return "curve must be linear, easeIn, easeOut, easeInOut or cosine";
+      next.curve = curve;
+    }
+    if (effect.containsKey("gamma")) {
+      const JsonVariantConst value = effect["gamma"];
+      if (!value.is<int>() && !value.is<double>())
+        return "gamma must be a number in 0.5..3.0";
+      const double gamma = value.as<double>();
+      const long gammaQ = std::lround(gamma * 50.0);
+      if (gamma < kMinTailGamma || gamma > kMaxTailGamma ||
+          gammaQ < kMinGammaQ || gammaQ > kMaxGammaQ)
+        return "gamma must be a number in 0.5..3.0";
+      next.gammaQ = uint8_t(gammaQ);
+    }
   }
+  if (!valid(next)) return "invalid state";
   if (object.containsKey("save")) {
     if (!object["save"].is<const char *>()) return "save must be auto, now or none";
     if (stringIs(object["save"], "auto")) nextSave = SavePolicy::Auto;

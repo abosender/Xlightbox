@@ -101,7 +101,7 @@ Android：[BLE client](../examples/android/XlightboxBleClient.kt)、[編解碼](
 
 `save=auto`（省略時預設）約 1 秒不再變動後保存；`now` 回應前保存；`none` 是 RAM 預覽並停用目前全域自動保存，直到後續 auto／now／save 指令啟用。保存策略為共用狀態，Wi-Fi 控制者也可修改或保存它。get 不啟用自動保存；以 saved=true 判斷保存成功，不能只看 ATT write 成功。
 
-NVS 仍為 state_v2，與 2.0.0 相容；兩種傳輸保存同一組設定。重新供電恢復配色與效果，呼吸相位不保存。
+NVS 仍為 state_v2，與 2.0.0 相容（v2／v3／v4 可讀，新寫入為 45-byte v4）；兩種傳輸保存同一組設定，`effect.gamma` 也走同一驗證與補值路徑。重新供電恢復配色與效果，呼吸相位不保存。
 
 ## GATT frame v1
 

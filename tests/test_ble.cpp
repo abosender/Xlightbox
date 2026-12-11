@@ -75,6 +75,25 @@ int main() {
       assert(after.colors[0].r == 255 && after.colors[7].b == 255 && policy == light::SavePolicy::None);
     }
   }
+  {
+    const char* json = R"({"op":"set","state":{"effect":{"type":"flow","periodMs":1500,"tail":3,"curve":"easeInOut","gamma":2.0},"save":"now"}})";
+    DynamicJsonDocument doc(4096); Operation op;
+    assert(!light::parseBody(json, std::strlen(json), doc));
+    assert(!operation(doc.as<JsonVariantConst>(), op) && op == Operation::Set);
+    light::State before, after; light::SavePolicy policy;
+    assert(!light::parseUpdate(doc["state"], before, after, policy));
+    assert(after.effect == light::Effect::Flow && after.periodMs == 1500 &&
+           after.tail == 3 && after.curve == light::Curve::EaseInOut &&
+           after.gammaQ == 100 && policy == light::SavePolicy::Now);
+  }
+  {
+    const char* json = R"({"op":"set","state":{"effect":{"type":"flow","gamma":3.5}}})";
+    DynamicJsonDocument doc(4096); Operation op;
+    assert(!light::parseBody(json, std::strlen(json), doc));
+    assert(!operation(doc.as<JsonVariantConst>(), op));
+    light::State before, after; light::SavePolicy policy;
+    assert(light::parseUpdate(doc["state"], before, after, policy) != nullptr);
+  }
   const char* invalid[] = {"[]", "{}", R"({"op":1})", R"({"op":"unknown"})",
       R"({"op":"get","state":{}})", R"({"op":"set"})", R"({"op":"set","state":[]})",
       R"({"op":"save","extra":true})", R"({"op":"set","state":{},"extra":true})"};

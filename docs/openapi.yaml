@@ -103,14 +103,17 @@ components:
       additionalProperties: false
       required: [type]
       properties:
-        type: {type: string, enum: [static, breathe]}
-        periodMs: {type: integer, minimum: 500, maximum: 60000, description: 'Full min-max-min cycle; omitted retains prior value, initially 4000.'}
-        minPercent: {type: integer, minimum: 0, maximum: 100, description: 'Multiplier of master brightness; must be <= maxPercent. Initially 10.'}
-        maxPercent: {type: integer, minimum: 0, maximum: 100, description: 'Multiplier of master brightness; must be >= minPercent. Initially 100.'}
+        type: {type: string, enum: [static, breathe, flow]}
+        periodMs: {type: integer, minimum: 500, maximum: 60000, description: 'Full min-max-min cycle for breathe, or one comet loop for flow; omitted retains prior value, initially 4000.'}
+        minPercent: {type: integer, minimum: 0, maximum: 100, description: 'Breathe multiplier of master brightness; must be <= maxPercent. Initially 10.'}
+        maxPercent: {type: integer, minimum: 0, maximum: 100, description: 'Breathe multiplier of master brightness; must be >= minPercent. Initially 100.'}
+        tail: {type: integer, minimum: 1, maximum: 8, description: 'Flow: number of lit LEDs including the head. Initially 8.'}
+        curve: {type: string, enum: [linear, easeIn, easeOut, easeInOut, cosine], description: 'Breathe envelope or flow head easing. Initially cosine.'}
+        gamma: {type: number, minimum: 0.5, maximum: 3.0, description: 'Flow tail gamma: factor=pow(1-distance/tail,gamma). 1.0 linear, >1 darker tail. Initially 1.8; omitted retains prior value.'}
     Effect:
       allOf:
         - {$ref: '#/components/schemas/EffectPatch'}
-        - {type: object, required: [periodMs, minPercent, maxPercent]}
+        - {type: object, required: [periodMs, minPercent, maxPercent, tail, curve, gamma]}
     Update:
       type: object
       additionalProperties: false
@@ -167,17 +170,17 @@ components:
         error: {$ref: '#/components/schemas/ErrorDetail'}
     Info:
       type: object
-      required: [apiVersion, firmwareVersion, device, deviceId, ledCount, maxOutput, maxRequestBytes, autoSaveMs, effects, breathe]
+      required: [apiVersion, firmwareVersion, device, deviceId, ledCount, maxOutput, maxRequestBytes, autoSaveMs, effects, breathe, flow]
       properties:
         apiVersion: {type: integer, enum: [1]}
-        firmwareVersion: {type: string, example: 2.1.0}
+        firmwareVersion: {type: string, example: 2.2.1}
         device: {type: string, enum: [Xlightbox]}
         deviceId: {type: string, description: AP MAC address identifying this device.}
         ledCount: {type: integer, enum: [8]}
         maxOutput: {type: integer, example: 128}
         maxRequestBytes: {type: integer, enum: [2048]}
         autoSaveMs: {type: integer, example: 1000}
-        effects: {type: array, items: {type: string, enum: [static, breathe]}}
+        effects: {type: array, items: {type: string, enum: [static, breathe, flow]}}
         transports: {type: array, items: {type: string, enum: [wifi, ble]}, description: 'Added in firmware 2.1.0; BLE uses the same light fields over GATT.'}
         ble:
           type: object
@@ -196,6 +199,20 @@ components:
             minPeriodMs: {type: integer, enum: [500]}
             maxPeriodMs: {type: integer, enum: [60000]}
             synchronized: {type: boolean, enum: [true]}
+        flow:
+          type: object
+          required: [minPeriodMs, maxPeriodMs, maxTail, gamma]
+          properties:
+            minPeriodMs: {type: integer, enum: [500]}
+            maxPeriodMs: {type: integer, enum: [60000]}
+            maxTail: {type: integer, enum: [8]}
+            gamma:
+              type: object
+              required: [min, max, default]
+              properties:
+                min: {type: number, enum: [0.5]}
+                max: {type: number, enum: [3.0]}
+                default: {type: number, enum: [1.8]}
   responses:
     State:
       description: Current light configuration and persistence status

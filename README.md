@@ -9,8 +9,9 @@ ESP32-C3 SuperMini + 8 顆 WS2812 RGB 燈環。USB 5V 供電，開機先恢復�
 - 固定入口 **http://192.168.4.1/**，萬用 DNS 與常見 Android／Apple／Windows HTTP 探測導向。
 - 繁體中文手機頁面：選色、快捷色、亮度、開關、恢復暖黃、立即儲存，全程不依賴外網。
 - 調整後約 1 秒自動寫入 NVS，單一版本化 blob 保存 8 顆配色／亮度／開關／效果；相同值不重複寫入，舊設定可自動遷移。
-- JSON API 支援 Android／程式控制整圈、指定 LED、同步呼吸，以及暫存預覽／立即保存。呼吸週期可設 0.5～60 秒，由裝置執行。
+- JSON API 支援 Android／程式控制整圈、指定 LED、同步呼吸與彗星流光，以及暫存預覽／立即保存。呼吸與流光週期可設 0.5～60 秒，由裝置執行。
 - 韌體 2.1.0 新增加密 BLE GATT，與 Wi-Fi 同時啟用並共用設定；1 台 BLE central，系統配對與 bonding。
+- 韌體 2.2.0 新增 native `flow` 效果（`tail` 1～8 顆、`curve` 五種）與 breathe `curve`；2.2.1 起尾巴預設以 gamma 1.8 從 head（1.0）均勻衰減，`effect.gamma` 可在 0.5～3.0 間調整（1.0 為線性），head 永遠最亮。設定一次後由板子自行動畫，App 不需逐幀呼叫 API。
 - 燈光關閉狀態也記住；開機後長按 BOOT 三秒可恢復暖黃預設。
 
 「一開機」指韌體開始執行後儘早點燈，仍有晶片啟動時間；燈光不等待 Wi-Fi 或手機連線。剛調整就斷電、尚未儲存的變更不會保留；以頁面的「已儲存」為準。[Espressif Preferences](https://docs.espressif.com/projects/arduino-esp32/en/latest/api/preferences.html)提供掉電後保留設定的 NVS 功能。
@@ -52,14 +53,14 @@ ESP32-C3 SuperMini + 8 顆 WS2812 RGB 燈環。USB 5V 供電，開機先恢復�
 
 是否自動彈窗由各手機／電腦、已記住的 Wi-Fi、VPN、私人 DNS 與系統設定決定，無法保證每次都彈。未彈出時開啟 **http://192.168.4.1/**；若手機自動離開無網際網路的 Wi-Fi，選擇保留此連線。HTTPS／HSTS 網站不能被無憑證地重新導向，所以不要以既有 HTTPS 網站作為手動入口。
 
-同時最多 4 個 Wi-Fi 用戶端；最後送達的設定生效，閒置頁面約 1.8 秒同步。網頁不另外登入，知道 Wi-Fi 密碼的使用者即可調光。支援同步呼吸；尚未提供 OTA、雲端、RGBW、每顆獨立動畫或網路時間。
+同時最多 4 個 Wi-Fi 用戶端；最後送達的設定生效，閒置頁面約 1.8 秒同步。網頁不另外登入，知道 Wi-Fi 密碼的使用者即可調光。支援同步呼吸與流光；尚未提供 OTA、雲端、RGBW、每顆獨立動畫或網路時間。
 
 ## Android／程式控制
 
 韌體 2.0.0 起，App 連上 Xlightbox 後可呼叫 `GET /api/v1/info`、`GET /api/v1/state`、`POST /api/v1/state` 與 `POST /api/v1/save`。所有 8 顆可保持不同顏色並同步呼吸；只改指定 index 不影響其他顆。
 
 ```json
-{"pixels":[{"index":0,"color":"#FF0000"},{"index":7,"color":"#0000FF"}],"on":true,"brightness":60,"effect":{"type":"breathe","periodMs":4000,"minPercent":10,"maxPercent":100},"save":"now"}
+{"pixels":[{"index":0,"color":"#FF0000"},{"index":7,"color":"#0000FF"}],"on":true,"brightness":60,"effect":{"type":"breathe","periodMs":4000,"minPercent":10,"maxPercent":100,"curve":"cosine"},"save":"now"}
 ```
 
 將上述 JSON POST 至 `http://192.168.4.1/api/v1/state`。詳細錯誤格式、保存政策及範例見 [API 文件](docs/api.md)。舊網頁可繼續使用，但操作它會切回整圈同色恆亮，畫面會顯示提示。
