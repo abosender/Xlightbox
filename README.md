@@ -40,7 +40,7 @@ ESP32-C3 SuperMini + 8 顆 WS2812 RGB 燈環。USB 5V 供電，開機先恢復�
 | `docs/api.md` | API 與運作設計 |
 | `docs/openapi.yaml` | 可匯入工具的 OpenAPI 3.0 規格 |
 | `docs/ble-api.md`、`docs/android-ble.md` | BLE 協定與 Android 配對／呼叫方式 |
-| `docs/android.md`、`examples/android/` | Android 連線、權限、Kotlin 呼叫範例（非完整 APK） |
+| `docs/android.md`、`examples/android/` | 完整 Android App「Xlightbox Control」（Java）與連線／權限說明 |
 | `tests/test_ui.py` | 模擬 API 的瀏覽器操作測試 |
 | `tests/device_smoke.py` | 連上實板後的 HTTP／DNS／儲存測試 |
 | `tests/device_api_v1.py` | 新 API 的實板驗收與完整狀態恢復 |
@@ -66,7 +66,7 @@ ESP32-C3 SuperMini + 8 顆 WS2812 RGB 燈環。USB 5V 供電，開機先恢復�
 
 將上述 JSON POST 至 `http://192.168.4.1/api/v1/state`。詳細錯誤格式、保存政策及範例見 [API 文件](docs/api.md)。舊網頁可繼續使用，但操作它會切回整圈同色恆亮，畫面會顯示提示。
 
-BLE 使用相同欄位，包成 `{"op":"set","state":{...}}`，再依 [BLE API](docs/ble-api.md)分段傳送。[Android BLE client](examples/android/XlightboxBleClient.kt)提供相同的 info/state/update/save 方法。BLE 不需手機連裝置 Wi-Fi；兩種方式最後實際套用的更新生效。雙無線共存效能及 Android 配對仍待實機驗收。
+BLE 使用相同欄位，包成 `{"op":"set","state":{...}}`，再依 [BLE API](docs/ble-api.md) 分段傳送。完整 App 目前使用 HTTP；BLE 不需手機連裝置 Wi-Fi；兩種方式最後實際套用的更新生效。雙無線共存效能及 Android 配對仍待實機驗收。
 
 ## 驗證狀態
 

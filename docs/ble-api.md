@@ -28,7 +28,7 @@ App 以 service UUID 掃描，不能只依名稱判斷。多台裝置用 `info.d
 5. 送 `info`、`get`，之後送 `set` 或 `save`。每個 fragment 用 Write with response 並等待 callback，完整 response 收完才能開始下一個請求。
 6. 閒置時每 1～2 秒 `get` 同步 Wi-Fi 更新；沒有主動狀態推播，呼吸不逐幀傳輸。
 
-Android：[BLE client](../examples/android/XlightboxBleClient.kt)、[編解碼](../examples/android/XlightboxBleProtocol.kt)、[整合指南](android-ble.md)。提供整合原始碼，不是完整 APK。
+完整 Android App（HTTP）在 [`examples/android/`](../examples/android/README.md)；BLE 協定與整合方式見本頁與 [android-ble.md](android-ble.md)。舊 Kotlin BLE client 範例已由完整 App 取代、移除。
 
 ## JSON API
 

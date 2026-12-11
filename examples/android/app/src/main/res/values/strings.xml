@@ -1,0 +1,73 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Xlightbox Control</string>
+
+    <string name="status_checking">Connecting…</string>
+    <string name="status_connected">Connected to http://192.168.4.1</string>
+    <string name="status_disconnected">Not connected — make sure the Xlightbox Wi-Fi is joined</string>
+
+    <string name="section_leds">8 LEDs (tap to recolor)</string>
+    <string name="action_random">Random Rainbow</string>
+    <string name="section_basic">Basic Colors</string>
+    <string name="section_curve">Curve</string>
+    <string name="curve_linear">Linear</string>
+    <string name="curve_ease_in">Ease In</string>
+    <string name="curve_ease_out">Ease Out</string>
+    <string name="curve_ease_in_out">Ease In-Out</string>
+    <string name="curve_cosine">Cosine</string>
+    <string name="section_brightness">Brightness</string>
+    <string name="section_power">Power</string>
+    <string name="section_effect">Effect</string>
+    <string name="effect_static">Solid</string>
+    <string name="effect_breathe">Breathe</string>
+    <string name="effect_flow">Flow</string>
+    <string name="flow_speed">Flow speed</string>
+    <string name="flow_trail">Trail length</string>
+    <string name="flow_gamma">Tail gamma</string>
+
+    <string-array name="curves">
+        <item>@string/curve_linear</item>
+        <item>@string/curve_ease_in</item>
+        <item>@string/curve_ease_out</item>
+        <item>@string/curve_ease_in_out</item>
+        <item>@string/curve_cosine</item>
+    </string-array>
+
+    <string name="power_on">Lights</string>
+    <string name="power_off">Off</string>
+
+    <string name="period">Period</string>
+    <string name="min_percent">Min brightness</string>
+    <string name="max_percent">Max brightness</string>
+
+    <string name="action_save">Save Now</string>
+    <string name="action_warm">Warm White</string>
+    <string name="action_reconnect">Reconnect</string>
+
+    <string name="section_speech">Speech (story → sound)</string>
+    <string name="action_speak">Speak</string>
+    <string name="action_music">Music test</string>
+    <string name="speak_loading">Loading story…</string>
+    <string name="speak_loading_music">Loading music…</string>
+    <string name="speech_dynamics">Dynamics</string>
+
+    <string-array name="speech_phrases">
+        <item>Every evening, the old lighthouse keeper climbed the spiral stairs. He polished the great glass lens and lit the lamp. The beam swept across the dark water, guiding the fishing boats home. When the last light disappeared, he sat by the window and listened to the sea.</item>
+        <item>The night train moved through the sleeping countryside. Its windows glowed like small yellow squares. Inside, a girl read a book while her cat slept in the seat beside her. The train did not stop until the first pale light appeared over the hills.</item>
+        <item>Behind the blue house, a small garden woke with the sun. Bees moved slowly between the flowers, and a robin splashed in the stone birdbath. An old man watered the tomatoes and smiled at the quiet morning. Nothing in the garden was in a hurry.</item>
+    </string-array>
+
+    <string name="api_log_title">API log (last 10)</string>
+    <string name="show_api_log">Show API log</string>
+
+    <string name="saved_ok">Saved</string>
+    <string name="saved_pending">Not saved</string>
+    <string name="storage_failed">Save failed</string>
+
+    <string name="dialog_pick_color">Pick a color</string>
+    <string name="dialog_ok">Apply</string>
+    <string name="dialog_cancel">Cancel</string>
+    <string name="label_red">R</string>
+    <string name="label_green">G</string>
+    <string name="label_blue">B</string>
+</resources>
