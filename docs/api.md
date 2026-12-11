@@ -172,7 +172,7 @@ GET 或成功 POST state／save 回傳相同結構：
 
 namespace `xlightbox`／key `state_v2` 使用單一 45-byte blob 保存格式標記、8 顆 RGB、總亮度、開關、效果、`gammaQ`（gamma×50）與 CRC32，避免逐欄寫入形成混合設定。讀取檢查長度、格式、CRC 與範圍，無效資料回暖黃預設。
 
-可讀 v2（42 bytes）、v3（44 bytes）與 v4（45 bytes）；v2／v3 載入 gamma 1.8，v4 讀取第 16 byte 的 `gammaQ`（25～150，對應 gamma 0.5～3.0）。舊 2.2.3 的 v4 記錄同長度同位移，其第 16 byte（舊 curveStrength，實板為 100）會解讀為 gamma 2.0；舊 Loop 曲線值 5 在五種曲線模型下視為損壞。保存一律寫成 v4，配色、tail、curve、gamma 均可保留。目前 API 不接受 `curveStrength`／`loop`；上述僅為舊 NVS 記錄的相容讀取行為。
+可讀 v2（42 bytes）、v3（44 bytes）與 v4（45 bytes）；v2／v3 載入 gamma 1.8，v4 讀取第 16 byte 的 `gammaQ`（25～150，對應 gamma 0.5～3.0）。早期 curve-strength 版本的 v4 記錄同長度同位移，其第 16 byte（舊 curveStrength，實板為 100）會解讀為 gamma 2.0；舊 Loop 曲線值 5 在五種曲線模型下視為損壞。保存一律寫成 v4，配色、tail、curve、gamma 均可保留。目前 API 不接受 `curveStrength`／`loop`；上述僅為舊 NVS 記錄的相容讀取行為。
 
 僅在 `state_v2` 不存在時讀舊 `state` 64-bit 值，轉為 8 顆同色恆亮，自動保存後完成遷移。保留舊 key，但不再同步；降版會讀舊值而非新版最近配色，舊韌體不能顯示逐顆／呼吸。
 
