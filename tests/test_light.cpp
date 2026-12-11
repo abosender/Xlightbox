@@ -5,7 +5,7 @@
 
 using namespace light;
 static State update(const char *body, const State &current, SavePolicy expected = SavePolicy::Auto) {
-  DynamicJsonDocument document(3072);
+  DynamicJsonDocument document(16384);
   assert(!parseBody(body, std::strlen(body), document));
   State result;
   SavePolicy policy;
@@ -15,7 +15,7 @@ static State update(const char *body, const State &current, SavePolicy expected 
   return result;
 }
 static void reject(const char *body, const State &current) {
-  DynamicJsonDocument document(3072);
+  DynamicJsonDocument document(16384);
   State result = current;
   SavePolicy policy = SavePolicy::None;
   const char *error = parseBody(body, std::strlen(body), document);
@@ -69,6 +69,48 @@ int main() {
   assert(equal(update(R"({"save":"now"})", breathe, SavePolicy::Now), breathe));
   std::puts("PASS: whole-ring, partial pixels, effects, on/off and save semantics");
 
+  // Transient sound effect: a precomputed brightness envelope streamed by the app.
+  State sound = update(
+      R"({"effect":{"type":"sound","frameMs":40,"levels":[0,100,50],"minPercent":0,"maxPercent":100,"startDelayMs":0},"save":"now"})",
+      breathe, SavePolicy::None); // save is forced to none
+  assert(sound.effect == Effect::Sound && sound.soundCount == 3);
+  assert(sound.soundFrameMs == 40 && sound.soundStartDelayMs == 0);
+  assert(sound.soundLevels[0] == 0 && sound.soundLevels[1] == 100 && sound.soundLevels[2] == 50);
+  assert(sound.persistEffect == Effect::Breathe);
+  // Frame boundaries at frameMs=40; after the last level, hold it.
+  assert(effectFactor(sound, 0, 0) == 0);
+  assert(effectFactor(sound, 0, 39) == 0);
+  assert(effectFactor(sound, 0, 40) == 1000);
+  assert(effectFactor(sound, 0, 79) == 1000);
+  assert(effectFactor(sound, 0, 80) == 500);
+  assert(effectFactor(sound, 0, 100000) == 500);
+  // Percent mapping: min + (max-min)*level/100.
+  State ranged = sound; ranged.minPercent = 10; ranged.maxPercent = 90;
+  assert(mappedPercent(ranged, 0) == 100 && mappedPercent(ranged, 50) == 500 &&
+         mappedPercent(ranged, 100) == 900);
+  // All 8 LEDs follow the same current level.
+  State solid = sound; solid.colors.fill(Color{255,255,255}); solid.brightness = 100;
+  for (size_t i = 0; i < kCount; ++i)
+    assert(sameColor(outputColor(solid, i, 255, 40), outputColor(solid, 0, 255, 40)));
+  assert(sameColor(outputColor(solid, 0, 255, 40), Color{255,255,255}));
+  assert(sameColor(outputColor(solid, 0, 255, 80), Color{128,128,128}));
+  // startDelay holds the first level until the envelope begins.
+  State delayed = update(
+      R"({"effect":{"type":"sound","frameMs":20,"levels":[10,100],"startDelayMs":100}})",
+      sound, SavePolicy::None);
+  assert(effectFactor(delayed, 0, 0) == 100);
+  assert(effectFactor(delayed, 0, 99) == 100);
+  assert(effectFactor(delayed, 0, 100) == 100);
+  assert(effectFactor(delayed, 0, 119) == 100);
+  assert(effectFactor(delayed, 0, 120) == 1000);
+  // Sound is never persisted; the previous effect is encoded instead.
+  State reloaded;
+  assert(decode(encode(sound), reloaded) && reloaded.effect == Effect::Breathe &&
+         sameColor(reloaded.colors[7], sound.colors[7]));
+  State afterSound = update(R"({"effect":{"type":"static"}})", sound);
+  assert(afterSound.effect == Effect::Static && afterSound.persistEffect == Effect::Static);
+  std::puts("PASS: sound envelope parse, frame boundaries, mapping, 8-LED sync, startDelay, not persisted");
+
   const char *invalid[] = {
     "", "{", "null", "[]", "{}", "{\"on\":true}garbage", "{\"on\":true} {}",
     R"({"on":"true"})", R"({"on":1})", R"({"on":null})", R"({"brightness":true})",
@@ -92,6 +134,17 @@ int main() {
     R"({"effect":{"type":"flow","gamma":0}})", R"({"effect":{"type":"flow","gamma":"2"}})",
     R"({"effect":{"type":"flow","gamma":true}})", R"({"effect":{"type":"flow","gamma":null}})",
     R"({"effect":{"type":"flow","curveStrength":50}})",
+    R"({"effect":{"type":"sound"}})", R"({"effect":{"type":"sound","levels":[]}})",
+    R"({"effect":{"type":"sound","levels":[0,101]}})", R"({"effect":{"type":"sound","levels":[-1]}})",
+    R"({"effect":{"type":"sound","levels":[1.5]}})", R"({"effect":{"type":"sound","levels":"0"}})",
+    R"({"effect":{"type":"sound","levels":{}}})",
+    R"({"effect":{"type":"sound","levels":[0],"frameMs":19}})",
+    R"({"effect":{"type":"sound","levels":[0],"frameMs":101}})",
+    R"({"effect":{"type":"sound","levels":[0],"frameMs":"40"}})",
+    R"({"effect":{"type":"sound","levels":[0],"startDelayMs":-1}})",
+    R"({"effect":{"type":"sound","levels":[0],"startDelayMs":2001}})",
+    R"({"effect":{"type":"sound","levels":[0],"startDelayMs":1.5}})",
+    R"({"effect":{"type":"sound","levels":[0],"unknown":true}})",
     R"({"save":true})", R"({"save":"sometimes"})", R"({"save":"now\u0000extra"})",
     R"({"on\u0000extra":true})", R"({"effect":{"type":"static","periodMs\u0000extra":2}})",
     R"({"on":{"a":{"b":{"c":true}}}})"
@@ -103,6 +156,19 @@ int main() {
   assert(update(R"({"effect":{"type":"flow","gamma":0.5}})", flow).gammaQ == 25);
   assert(update(R"({"effect":{"type":"flow","gamma":3.0}})", flow).gammaQ == 150);
   assert(update(R"({"effect":{"type":"flow","gamma":2}})", flow).gammaQ == 100);
+  assert(update(R"({"effect":{"type":"sound","levels":[0],"frameMs":20,"startDelayMs":0}})",
+                breathe, SavePolicy::None).soundFrameMs == 20);
+  assert(update(R"({"effect":{"type":"sound","levels":[100],"frameMs":100,"startDelayMs":2000}})",
+                breathe, SavePolicy::None).soundStartDelayMs == 2000);
+  {
+    std::string levels = R"({"effect":{"type":"sound","levels":[)";
+    for (int i = 0; i < 500; ++i) { if (i) levels += ','; levels += char('0' + i % 10); }
+    levels += "]}}";
+    State maxSound = update(levels.c_str(), breathe, SavePolicy::None);
+    assert(maxSound.soundCount == 500 && maxSound.soundFrameMs == kDefaultSoundFrameMs);
+    levels.insert(levels.size() - 3, ",0"); // 501 levels -> reject
+    reject(levels.c_str(), breathe);
+  }
   std::printf("PASS: %zu invalid requests rejected atomically; accepted limits\n", sizeof(invalid)/sizeof(*invalid));
   State white = update(R"({"color":"#FFFFFF","brightness":100})", defaults);
   assert(sameColor(outputColor(white, 0, 128, 0), Color{128,128,128}));

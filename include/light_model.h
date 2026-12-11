@@ -11,19 +11,34 @@ constexpr size_t kCount = 8;
 constexpr double kMinTailGamma = 0.5, kMaxTailGamma = 3.0;
 constexpr uint8_t kMinGammaQ = 25, kMaxGammaQ = 150, kDefaultGammaQ = 90;
 constexpr uint32_t kMinPeriod = 500, kMaxPeriod = 60000;
+// Transient `sound` effect: a precomputed brightness envelope streamed by the
+// app (TTS sync). Never written to NVS; see persistEffect below.
+constexpr size_t kMaxSoundLevels = 500;
+constexpr uint32_t kMinSoundFrameMs = 20, kMaxSoundFrameMs = 100;
+constexpr uint8_t kDefaultSoundFrameMs = 40;
+constexpr uint32_t kMaxSoundStartDelayMs = 2000;
 struct Color { uint8_t r, g, b; };
-enum class Effect : uint8_t { Static = 0, Breathe = 1, Flow = 2 };
+enum class Effect : uint8_t { Static = 0, Breathe = 1, Flow = 2, Sound = 3 };
 enum class Curve : uint8_t { Linear = 0, EaseIn = 1, EaseOut = 2, EaseInOut = 3, Cosine = 4 };
 struct State {
   std::array<Color, kCount> colors;
   uint8_t brightness = 40;
   bool on = true;
   Effect effect = Effect::Static;
+  // Effect written to NVS. While `sound` is active this holds the previous
+  // persistent effect so a save never stores the transient envelope.
+  Effect persistEffect = Effect::Static;
   uint32_t periodMs = 4000;
   uint8_t minPercent = 10, maxPercent = 100;
   uint8_t tail = 8;              // Flow: number of lit LEDs, 1..kCount
   Curve curve = Curve::Cosine;   // Breathe and Flow easing
   uint8_t gammaQ = kDefaultGammaQ; // Flow tail gamma*50 (25..150)
+  // Sound envelope (transient, not part of the NVS record).
+  std::array<uint8_t, kMaxSoundLevels> soundLevels{};
+  uint16_t soundCount = 0;
+  uint8_t soundFrameMs = kDefaultSoundFrameMs;
+  uint16_t soundStartDelayMs = 0;
+  uint32_t soundStartedMs = 0;   // millis() when the current envelope started
   State() { colors.fill(Color{255, 170, 70}); }
 };
 inline bool sameColor(Color a, Color b) { return a.r == b.r && a.g == b.g && a.b == b.b; }
@@ -32,9 +47,15 @@ inline bool uniform(const State &s) {
   return true;
 }
 inline bool sameEffect(const State &a, const State &b) {
-  return a.effect == b.effect && a.periodMs == b.periodMs &&
-         a.minPercent == b.minPercent && a.maxPercent == b.maxPercent &&
-         a.tail == b.tail && a.curve == b.curve && a.gammaQ == b.gammaQ;
+  if (a.effect != b.effect || a.periodMs != b.periodMs ||
+      a.minPercent != b.minPercent || a.maxPercent != b.maxPercent ||
+      a.tail != b.tail || a.curve != b.curve || a.gammaQ != b.gammaQ) return false;
+  if (a.effect != Effect::Sound) return true;
+  if (a.soundCount != b.soundCount || a.soundFrameMs != b.soundFrameMs ||
+      a.soundStartDelayMs != b.soundStartDelayMs) return false;
+  for (size_t i = 0; i < a.soundCount; ++i)
+    if (a.soundLevels[i] != b.soundLevels[i]) return false;
+  return true;
 }
 inline double tailGamma(const State &s) { return s.gammaQ / 50.0; }
 inline bool equal(const State &a, const State &b) {
@@ -42,14 +63,24 @@ inline bool equal(const State &a, const State &b) {
   for (size_t i = 0; i < kCount; ++i) if (!sameColor(a.colors[i], b.colors[i])) return false;
   return true;
 }
+inline bool validSound(const State &s) {
+  if (s.soundCount < 1 || s.soundCount > kMaxSoundLevels) return false;
+  if (s.soundFrameMs < kMinSoundFrameMs || s.soundFrameMs > kMaxSoundFrameMs) return false;
+  if (s.soundStartDelayMs > kMaxSoundStartDelayMs) return false;
+  for (size_t i = 0; i < s.soundCount; ++i)
+    if (s.soundLevels[i] > 100) return false;
+  return true;
+}
 inline bool valid(const State &s) {
   return s.brightness <= 100 &&
-         (s.effect == Effect::Static || s.effect == Effect::Breathe || s.effect == Effect::Flow) &&
+         uint8_t(s.effect) <= uint8_t(Effect::Sound) &&
+         uint8_t(s.persistEffect) <= uint8_t(Effect::Flow) &&
          s.periodMs >= kMinPeriod && s.periodMs <= kMaxPeriod &&
          s.minPercent <= s.maxPercent && s.maxPercent <= 100 &&
          s.tail >= 1 && s.tail <= kCount &&
          s.gammaQ >= kMinGammaQ && s.gammaQ <= kMaxGammaQ &&
-         uint8_t(s.curve) <= uint8_t(Curve::Cosine);
+         uint8_t(s.curve) <= uint8_t(Curve::Cosine) &&
+         (s.effect != Effect::Sound || validSound(s));
 }
 inline int hexDigit(char c) {
   if (c >= '0' && c <= '9') return c - '0';
@@ -97,8 +128,23 @@ inline uint16_t envelope(const State &s, uint32_t phaseMs) {
   return uint16_t(s.minPercent * 10 + (s.maxPercent - s.minPercent) * 10 * wave + 0.5);
 }
 // Per-pixel output factor in 0..1000 for the active effect.
+inline uint16_t mappedPercent(const State &s, uint32_t level) {
+  const uint32_t range = uint32_t(s.maxPercent) - s.minPercent;
+  return uint16_t((uint32_t(s.minPercent) + range * level / 100) * 10);
+}
+// Sound envelope: level index = floor((elapsed - startDelay) / frameMs),
+// clamped to the last level (hold). Before/inside startDelay the first level
+// is held. `elapsedMs` is time since the state was applied.
+inline uint16_t soundFactor(const State &s, uint32_t elapsedMs) {
+  if (s.soundCount == 0) return mappedPercent(s, 0);
+  const uint32_t since = elapsedMs > s.soundStartDelayMs ? elapsedMs - s.soundStartDelayMs : 0;
+  size_t frame = s.soundFrameMs ? since / s.soundFrameMs : 0;
+  if (frame >= s.soundCount) frame = s.soundCount - 1;
+  return mappedPercent(s, s.soundLevels[frame]);
+}
 inline uint16_t effectFactor(const State &s, size_t index, uint32_t phaseMs) {
   if (s.effect == Effect::Static) return 1000;
+  if (s.effect == Effect::Sound) return soundFactor(s, phaseMs);
   if (s.effect == Effect::Breathe) return envelope(s, phaseMs);
   const double phase = double(phaseMs % s.periodMs) / s.periodMs;
   const double head = ease(s.curve, phase) * kCount;
@@ -152,7 +198,9 @@ inline Record encode(const State &s) {
   Record bytes{};
   bytes[0] = 'X'; bytes[1] = 'L'; bytes[2] = 'B'; bytes[3] = 4;
   bytes[4] = kCount; bytes[5] = s.brightness; bytes[6] = s.on ? 1 : 0;
-  bytes[7] = uint8_t(s.effect); write32(&bytes[8], s.periodMs);
+  // Sound is transient: persist the previous effect instead of the envelope.
+  bytes[7] = uint8_t(s.effect == Effect::Sound ? s.persistEffect : s.effect);
+  write32(&bytes[8], s.periodMs);
   bytes[12] = s.minPercent; bytes[13] = s.maxPercent;
   bytes[14] = s.tail; bytes[15] = uint8_t(s.curve); bytes[16] = s.gammaQ;
   for (size_t i = 0; i < kCount; ++i) {
@@ -175,6 +223,7 @@ inline bool decode(const uint8_t *data, size_t size, State &out) {
   if (read32(&data[size - 4]) != crc32(data, size - 4)) return false;
   State next;
   next.brightness = data[5]; next.on = data[6] == 1; next.effect = Effect(data[7]);
+  next.persistEffect = next.effect; // NVS never stores sound; mirrors effect.
   next.periodMs = read32(&data[8]); next.minPercent = data[12]; next.maxPercent = data[13];
   const size_t colorOffset = version == 2 ? 14 : (version == 3 ? 16 : 17);
   if (version >= 3) { next.tail = data[14]; next.curve = Curve(data[15]); }
