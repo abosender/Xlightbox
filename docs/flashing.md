@@ -32,7 +32,7 @@ python -m pip install esptool==4.5.1
 python -m esptool version
 ```
 
-`python -m esptool version` 要顯示 4.5.1；看到 `No module named esptool` 表示 venv 沒啟用。之後維持啟用狀態執行 `python flash.py --port COM5`，結束再 `deactivate`。若 PowerShell 阻擋啟用腳本，可先用 `Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass`，或改用 cmd 的 `.venv\Scripts\activate.bat`。已經有 PlatformIO 的 `.venv` 時，直接在裡面 `pip install esptool==4.5.1` 即可；用 `pio run -t upload` 則不需要這步。
+`python -m esptool version` 要顯示 4.5.1；看到 `No module named esptool` 表示 venv 沒啟用。venv **只需建立一次**，之後每次燒錄只要啟用（`.\.venv\Scripts\Activate.ps1` 或 `source .venv/bin/activate`），不要刪掉資料夾，否則要重新安裝 esptool。之後維持啟用狀態執行 `python flash.py --port COM5`，結束再 `deactivate`。若 PowerShell 阻擋啟用腳本，可先用 `Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass`，或改用 cmd 的 `.venv\Scripts\activate.bat`。已經有 PlatformIO 的 `.venv` 時，直接在裡面 `pip install esptool==4.5.1` 即可；用 `pio run -t upload` 則不需要這步。
 
 ## 方法一：PlatformIO 原始碼專案
 
