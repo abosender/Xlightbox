@@ -6,7 +6,7 @@
 
 韌體 **2.1.0 起**同時提供 [BLE GATT API](ble-api.md)，共用本頁的 state／Update 欄位、驗證及 NVS 設定。HTTP 路徑保持相容；info 新增 transports、ble 能力資料。最後由裝置實際套用的有效更新生效，無論來自 Wi-Fi 或 BLE。
 
-韌體 **2.2.0 起**的 `effect` 新增 `type:"flow"`（彗星流光）、`tail`（同時亮起的 LED 數，1～8）與 `curve`（`linear`／`easeIn`／`easeOut`／`easeInOut`／`cosine`）；`breathe` 也接受 `curve`。**2.2.1 起**尾巴以 gamma 1.8 從 head（1.0）均勻衰減到 0，`effect.gamma` 可設 0.5～3.0（預設 1.8，1.0 為線性），head 永遠最亮。舊 2.0／2.1 用戶端仍可只送 `static`／`breathe`，省略的新欄位會沿用目前值。
+韌體 **2.2.0 起**的 `effect` 新增 `type:"flow"`（彗星流光）、`tail`（同時亮起的 LED 數，1～30）與 `curve`（`linear`／`easeIn`／`easeOut`／`easeInOut`／`cosine`）；`breathe` 也接受 `curve`。**2.2.1 起**尾巴以 gamma 1.8 從 head（1.0）均勻衰減到 0，`effect.gamma` 可設 0.5～3.0（預設 1.8，1.0 為線性），head 永遠最亮。**2.2.2 起**為客戶 30 顆版本：`config::kLedCount=30`、`light::kCount=30`，`ledCount` 與驗證範圍皆由編譯期數量決定，不再固定 8；驗證訊息為 `pixels must contain 1..30 entries`、`pixel index must be an integer in 0..29`、`tail must be an integer in 1..30`。舊 2.0／2.1 用戶端仍可只送 `static`／`breathe`，省略的新欄位會沿用目前值。
 
 ## 端點
 
@@ -27,23 +27,21 @@ POST 使用 `Content-Type: application/json` 與 `Content-Length`，最多 2048 
 {"color":"#FFAA46","brightness":40,"on":true,"effect":{"type":"static"},"save":"now"}
 ```
 
-`color` 設定全部 8 顆。`brightness` 為 0～100 整數，`on` 為 JSON boolean。只改 `color` 不會停止原本的呼吸，切換恆亮須傳 `effect.type=static`。
+`color` 設定全部 30 顆。`brightness` 為 0～100 整數，`on` 為 JSON boolean。只改 `color` 不會停止原本的呼吸，切換恆亮須傳 `effect.type=static`。
 
 ## 每顆不同顏色
 
-LED 編號 `0～7`，由燈環 DIN 接收資料的第一顆開始，順序依實際佈線；不保證順時針或頂端是第 0 顆。可先整圈設黑，再單獨點亮 index 0 確認位置。
+LED 編號 `0～29`，由燈條 DIN 接收資料的第一顆開始，順序依實際佈線；不保證順時針或頂端是第 0 顆。可先整條設黑，再單獨點亮 index 0 確認位置。
 
 ```json
 {
   "pixels": [
     {"index":0,"color":"#FF0000"},
     {"index":1,"color":"#FF8000"},
-    {"index":2,"color":"#FFFF00"},
-    {"index":3,"color":"#00FF00"},
-    {"index":4,"color":"#00FFFF"},
-    {"index":5,"color":"#0000FF"},
-    {"index":6,"color":"#8000FF"},
-    {"index":7,"color":"#FF0080"}
+    {"index":10,"color":"#FFFF00"},
+    {"index":19,"color":"#00FF00"},
+    {"index":20,"color":"#00FFFF"},
+    {"index":29,"color":"#FF00FF"}
   ],
   "brightness":50,
   "on":true,
@@ -52,7 +50,7 @@ LED 編號 `0～7`，由燈環 DIN 接收資料的第一顆開始，順序依實
 }
 ```
 
-只改第 3 顆可送 `{"pixels":[{"index":3,"color":"#FFFFFF"}],"save":"auto"}`。一次可傳 1～8 筆，其他顆保留；`color` 與 `pixels` 不能同時出現。重複 index、超出範圍、未知欄位、錯誤型別或色碼均拒絕，整份驗證通過才一起套用。每顆可用 RGB 數值調整相對亮度，`brightness` 仍是整圈總亮度。
+只改第 3 顆可送 `{"pixels":[{"index":3,"color":"#FFFFFF"}],"save":"auto"}`。一次可傳 1～30 筆，其他顆保留；`color` 與 `pixels` 不能同時出現。重複 index、超出範圍、未知欄位、錯誤型別或色碼均拒絕，整份驗證通過才一起套用。每顆可用 RGB 數值調整相對亮度，`brightness` 仍是整條總亮度。
 
 ## 呼吸燈
 
@@ -75,7 +73,7 @@ LED 編號 `0～7`，由燈環 DIN 接收資料的第一顆開始，順序依實
 | `maxPercent` | 最亮時占總亮度的百分比，0～100；初始 100，必須 ≥ minPercent |
 | `curve` | `linear`／`easeIn`／`easeOut`／`easeInOut`／`cosine`；初始 `cosine` |
 
-省略的參數保留先前值。8 顆使用相同的 `curve` 曲線（預設 cosine）與相位，各自保留顏色；這版不提供每顆獨立週期／相位。總亮度 60%、呼吸範圍 10～100% 時，等效總亮度在 6～60% 之間變化，最後再套用 `kMaxOutput=128` 的輸出上限。`minPercent=0` 會在週期底部熄滅；min=max 則固定倍率。
+省略的參數保留先前值。30 顆使用相同的 `curve` 曲線（預設 cosine）與相位，各自保留顏色；這版不提供每顆獨立週期／相位。總亮度 60%、呼吸範圍 10～100% 時，等效總亮度在 6～60% 之間變化，最後再套用 `kMaxOutput=128` 的輸出上限。`minPercent=0` 會在週期底部熄滅；min=max 則固定倍率。
 
 ESP32 自行計時，App 離線仍繼續。目標更新間隔 20ms（約 50fps），不逐幀寫入 Flash；同步 HTTP 伺服器的慢速／不完整請求仍可能延遲動畫，不宣稱硬即時。
 
@@ -95,9 +93,7 @@ ESP32 自行計時，App 離線仍繼續。目標更新間隔 20ms（約 50fps�
   "brightness":60,
   "pixels":[
     {"index":0,"color":"#FF0000"},{"index":1,"color":"#FF8000"},
-    {"index":2,"color":"#FFFF00"},{"index":3,"color":"#00FF00"},
-    {"index":4,"color":"#00FFFF"},{"index":5,"color":"#0000FF"},
-    {"index":6,"color":"#8000FF"},{"index":7,"color":"#FF0080"}
+    {"index":2,"color":"#FFFF00"},{"index":3,"color":"#00FF00"}
   ],
   "effect":{"type":"flow","periodMs":2000,"tail":3,"curve":"easeInOut"},
   "save":"now"
@@ -107,7 +103,7 @@ ESP32 自行計時，App 離線仍繼續。目標更新間隔 20ms（約 50fps�
 | 欄位 | 意義／限制 |
 |---|---|
 | `periodMs` | 頭部繞完一圈的時間，500～60000ms；初始 4000 |
-| `tail` | 同時亮起的 LED 數（含頭部），1～8；初始 8 |
+| `tail` | 同時亮起的 LED 數（含頭部），1～30；初始 8 |
 | `curve` | 頭部位置的曲線，選項同上；初始 `cosine` |
 | `gamma` | 尾巴亮度 gamma，0.5～3.0；初始 1.8。1.0 為線性，數值越大尾巴越暗、越小越均勻 |
 
@@ -133,12 +129,23 @@ GET 或成功 POST state／save 回傳相同結構：
 
 ```json
 {
-  "apiVersion":1,"revision":2,"on":true,"brightness":60,"ledCount":8,
+  "apiVersion":1,"revision":2,"on":true,"brightness":60,"ledCount":30,
   "pixels":[
-    {"index":0,"color":"#FF0000"},{"index":1,"color":"#FF8000"},
-    {"index":2,"color":"#FFFF00"},{"index":3,"color":"#00FF00"},
-    {"index":4,"color":"#00FFFF"},{"index":5,"color":"#0000FF"},
-    {"index":6,"color":"#8000FF"},{"index":7,"color":"#FF0080"}
+    {"index":0,"color":"#FF0000"},{"index":1,"color":"#FF4000"},
+    {"index":2,"color":"#FF8000"},{"index":3,"color":"#FFBF00"},
+    {"index":4,"color":"#FFFF00"},{"index":5,"color":"#BFFF00"},
+    {"index":6,"color":"#80FF00"},{"index":7,"color":"#40FF00"},
+    {"index":8,"color":"#00FF00"},{"index":9,"color":"#00FF40"},
+    {"index":10,"color":"#00FF80"},{"index":11,"color":"#00FFBF"},
+    {"index":12,"color":"#00FFFF"},{"index":13,"color":"#00BFFF"},
+    {"index":14,"color":"#0080FF"},{"index":15,"color":"#0040FF"},
+    {"index":16,"color":"#0000FF"},{"index":17,"color":"#4000FF"},
+    {"index":18,"color":"#8000FF"},{"index":19,"color":"#BF00FF"},
+    {"index":20,"color":"#FF00FF"},{"index":21,"color":"#FF00BF"},
+    {"index":22,"color":"#FF0080"},{"index":23,"color":"#FF0040"},
+    {"index":24,"color":"#FF0000"},{"index":25,"color":"#FF4000"},
+    {"index":26,"color":"#FF8000"},{"index":27,"color":"#FFBF00"},
+    {"index":28,"color":"#FFFF00"},{"index":29,"color":"#BFFF00"}
   ],
   "effect":{"type":"breathe","periodMs":4000,"minPercent":10,"maxPercent":100,"tail":8,"curve":"cosine","gamma":1.8},
   "saved":true,"storageOk":true,"savePolicy":"auto","maxOutput":128,"applied":true
@@ -158,7 +165,7 @@ GET 或成功 POST state／save 回傳相同結構：
 | 415 | `unsupported_media_type` | Content-Type 不是 application/json |
 | 503 | `storage_failed` | 已套用但立即保存失敗；回完整 state + error，applied=true |
 
-一般錯誤：`{"error":{"code":"invalid_argument","message":"pixel index must be an integer in 0..7"},"applied":false}`。
+一般錯誤：`{"error":{"code":"invalid_argument","message":"pixel index must be an integer in 0..29"},"applied":false}`。
 
 503 時不可顯示「已儲存」；韌體會在自動保存模式重試。NVS 初始化失敗則需重啟／檢查分割區。2048-byte 限制在應用 handler 驗證，底層 WebServer 會先讀取請求，不是防止任意巨大請求耗盡記憶體的網路防護。此介面為本地 AP 控制用途。
 
@@ -170,11 +177,11 @@ GET 或成功 POST state／save 回傳相同結構：
 
 ## NVS 與升級
 
-namespace `xlightbox`／key `state_v2` 使用單一 45-byte blob 保存格式標記、8 顆 RGB、總亮度、開關、效果、`gammaQ`（gamma×50）與 CRC32，避免逐欄寫入形成混合設定。讀取檢查長度、格式、CRC 與範圍，無效資料回暖黃預設。
+namespace `xlightbox`／key `state_v2` 使用單一 111-byte blob（v5）保存格式標記、30 顆 RGB、總亮度、開關、效果、`gammaQ`（gamma×50）與 CRC32，避免逐欄寫入形成混合設定。版本 byte 為 5，`gammaQ` 在第 16 byte，顏色從第 17 byte 起（21 + 30×3）。讀取檢查長度、格式、CRC 與範圍，無效資料回暖黃預設。
 
-可讀 v2（42 bytes）、v3（44 bytes）與 v4（45 bytes）；v2／v3 載入 gamma 1.8，v4 讀取第 16 byte 的 `gammaQ`（25～150，對應 gamma 0.5～3.0）。早期 curve-strength 版本的 v4 記錄同長度同位移，其第 16 byte（舊 curveStrength，實板為 100）會解讀為 gamma 2.0；舊 Loop 曲線值 5 在五種曲線模型下視為損壞。保存一律寫成 v4，配色、tail、curve、gamma 均可保留。目前 API 不接受 `curveStrength`／`loop`；上述僅為舊 NVS 記錄的相容讀取行為。
+可讀舊 8 顆格式：v2（42 bytes = 18 + 8×3）、v3（44 bytes）、v4（45 bytes）；v2／v3 載入 gamma 1.8，v4 讀取第 16 byte 的 `gammaQ`（25～150，對應 gamma 0.5～3.0）。遷移時 LED 0～7 保留原本顏色，LED 8～29 填入預設暖黃 `#FFAA46`，gamma／tail／curve 沿用，下一次保存寫成 v5。早期 curve-strength 版本的 v4 記錄同長度同位移，其第 16 byte（舊 curveStrength，實板為 100）會解讀為 gamma 2.0；舊 Loop 曲線值 5 在五種曲線模型下視為損壞。目前 API 不接受 `curveStrength`／`loop`；上述僅為舊 NVS 記錄的相容讀取行為。
 
-僅在 `state_v2` 不存在時讀舊 `state` 64-bit 值，轉為 8 顆同色恆亮，自動保存後完成遷移。保留舊 key，但不再同步；降版會讀舊值而非新版最近配色，舊韌體不能顯示逐顆／呼吸。
+僅在 `state_v2` 不存在時讀舊 `state` 64-bit 值，轉為 30 顆同色恆亮，自動保存後完成遷移。保留舊 key，但不再同步；降版會讀舊值而非新版最近配色，舊韌體不能顯示逐顆／呼吸。
 
 保存後可恢復配色、模式與參數；未提交 RAM 預覽可能丟失。長按 BOOT 三秒恢復暖黃、40%、整圈同色恆亮並保存。參考 [Espressif Preferences API](https://docs.espressif.com/projects/arduino-esp32/en/latest/api/preferences.html)。
 

@@ -131,8 +131,8 @@ $env:PLATFORMIO_BUILD_DIR = Join-Path (Get-Location) '.pio\api-build'
 | USB `?` | firmwareVersion=2.1.0、apReady=true、bleReady=true |
 | 第一次 Android 連線 | 系統配對，接受後成功，拒絕／未加密不能控制 |
 | 斷線再連、斷電後再連 | bond 可重用，重新訂閱並 get，無舊 fragment 混入 |
-| MTU 23 與協商 MTU | info/get、完整八色 set 均可重組 |
-| 8 顆不同色 + breathe | 顏色正確，共用節奏，500ms／60s 邊界正常 |
+| MTU 23 與協商 MTU | info/get、完整 30 色 set 均可重組 |
+| 30 顆不同色 + breathe | 顏色正確，共用節奏，500ms／60s 邊界正常 |
 | App 斷線 | 呼吸繼續，無逐幀 Flash 寫入 |
 | BLE 改、Wi-Fi GET；Wi-Fi 改、BLE get | 兩側讀回同一狀態及 revision |
 | Wi-Fi 與 BLE 交替快速操作 | 最後套用者生效，無部分更新／重啟／卡死 |
@@ -142,13 +142,38 @@ $env:PLATFORMIO_BUILD_DIR = Join-Path (Get-Location) '.pio\api-build'
 | 中途斷線／缺片／亂序／超長 | 未完成 request 不套用；重連可正常 get |
 | 長時間雙無線壓力 | 至少 30 分鐘，記錄 freeHeap、重啟、延遲、失敗率及供電溫升 |
 
+## 2026-12-14 客戶 30 顆版本（韌體 2.2.2）
+
+本節含主機編譯、原生測試，以及 2026-12-14 在實板（ESP32-C3、韌體 2.2.2）與 Aida3_YoKai（Android 13）上的驗收。
+
+| 項目 | 結果 |
+|---|---|
+| ESP32-C3 PlatformIO release 編譯 | 通過；Flash 1,007,134 bytes（76.8%），RAM 50,220 bytes（15.3%） |
+| `firmware.bin` SHA-256 | `89365aae93b9e23e44a8e3a0666bc8df44f51923c9f3f679ef5f6809f3856121` |
+| 共用模型原生測試（系統 c++） | 通過；`test_light`：60 組無效請求、888 組單 bit 損壞、v5 編解碼 round-trip、v2／v3／v4（8 顆）遷移 |
+| BLE 原生測試（系統 c++） | 通過；MTU-517 frame 上限（512 bytes，payload 506）與 frame 邊界 |
+| 30 顆實機顯示與 API | 通過；`GET /api/v1/state` 回 `ledCount:30`、30 筆 pixels（1,196 bytes），App 1.2 環形 30 格顯示正常 |
+| BLE MTU-517 實機連線與分段 | 通過；Android 13 協商 `MTU 517`、RSSI −51 dBm；30 顆 set body 1,060 bytes → 3 frames，回應 `200 rev 3／4` |
+| v2／v3／v4 NVS 實機遷移（LED 8～29 補暖黃） | 通過；原 8 顆 `#FF7F00` 保留、8～29 為 `#FFAA46`；breathe 1500 ms／0–100%／cosine、tail 2、gamma 0.7 保留，`saved:true` |
+
+重現（系統 c++，需先 `pio run` 取得 ArduinoJson）：
+
+```bash
+g++ -std=c++11 -Wall -Wextra -O0 -Iinclude \
+  -I.pio/libdeps/xlightbox/ArduinoJson/src tests/test_light.cpp -o test-results/test-light
+./test-results/test-light
+g++ -std=c++11 -Wall -Wextra -O0 -Iinclude \
+  -I.pio/libdeps/xlightbox/ArduinoJson/src tests/test_ble.cpp -o test-results/test-ble
+./test-results/test-ble
+```
+
 ## 完整手動驗收表
 
 已確認的項目與證據見上節；本表仍保留所有重測步驟，未列於上節者尚未完成實板驗證。
 
 | 項目 | 操作 | 預期 |
 |---|---|---|
-| 首次啟動 | 空白／無有效設定的板子通電 | 在 Wi-Fi 可連前顯示暖黃，8 顆一致 |
+| 首次啟動 | 空白／無有效設定的板子通電 | 在 Wi-Fi 可連前顯示暖黃，30 顆一致 |
 | 不連手機 | 只接電源 | 燈持續顯示，不等待連線 |
 | 顏色順序 | 依序設純紅／綠／藍 | 實際燈色一致，無亂閃 |
 | 調整與保存 | 選色、滑亮度，停止操作 | 即時變色，約 1 秒後保存，稍後頁面顯示已儲存 |

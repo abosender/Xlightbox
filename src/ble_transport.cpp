@@ -76,7 +76,7 @@ bool begin() {
   if (!inbox || !NimBLEDevice::init("Xlightbox")) return false;
   NimBLEDevice::setSecurityIOCap(BLE_HS_IO_NO_INPUT_OUTPUT);
   NimBLEDevice::setSecurityAuth(true, false, true); // Bonding, Just Works, Secure Connections.
-  NimBLEDevice::setMTU(247);
+  NimBLEDevice::setMTU(517);
   NimBLEDevice::setPower(3); // dBm; Wi-Fi keeps its independently configured ceiling.
   server = NimBLEDevice::createServer();
   server->setCallbacks(&serverCallbacks, false);

@@ -9,7 +9,7 @@ namespace lightble {
 constexpr char kService[] = "67d4c100-8c7a-4b75-9f55-23d61482a001";
 constexpr char kCommand[] = "67d4c101-8c7a-4b75-9f55-23d61482a001";
 constexpr char kResponse[] = "67d4c102-8c7a-4b75-9f55-23d61482a001";
-constexpr size_t kMaxMessage = 2048, kMaxFrame = 244, kHeader = 6;
+constexpr size_t kMaxMessage = 2048, kMaxFrame = 512, kHeader = 6;
 constexpr uint32_t kTimeoutMs = 10000;
 // All multibyte integers are little endian. Header: version, flags, id16, sequence16.
 inline uint16_t u16(const uint8_t* p) { return uint16_t(p[0]) | uint16_t(p[1]) << 8; }

@@ -1,8 +1,15 @@
 #pragma once
+#include <cstdio>
 #include <ArduinoJson.h>
 #include "light_model.h"
 
 namespace light {
+// Error text embeds the compiled LED count, so build it instead of hard-coding.
+inline const char *countMessage(const char *format, unsigned limit) {
+  static char buffer[64];
+  std::snprintf(buffer, sizeof(buffer), format, limit);
+  return buffer;
+}
 enum class SavePolicy { Auto, Now, None };
 struct BodyReader {
   const char *data;
@@ -91,7 +98,8 @@ inline const char *parseUpdate(JsonVariantConst root, const State &current,
   if (object.containsKey("pixels")) {
     if (!object["pixels"].is<JsonArrayConst>()) return "pixels must be an array";
     const JsonArrayConst array = object["pixels"].as<JsonArrayConst>();
-    if (array.size() < 1 || array.size() > kCount) return "pixels must contain 1..8 entries";
+    if (array.size() < 1 || array.size() > kCount)
+      return countMessage("pixels must contain 1..%u entries", unsigned(kCount));
     bool seen[kCount] = {};
     for (JsonVariantConst item : array) {
       if (!item.is<JsonObjectConst>()) return "pixel must be an object";
@@ -99,7 +107,7 @@ inline const char *parseUpdate(JsonVariantConst root, const State &current,
       if (pixel.size() != 2 || !pixel.containsKey("index") || !pixel.containsKey("color"))
         return "pixel requires only index and color";
       if (!pixel["index"].is<unsigned>() || pixel["index"].as<unsigned>() >= kCount)
-        return "pixel index must be an integer in 0..7";
+        return countMessage("pixel index must be an integer in 0..%u", unsigned(kCount - 1));
       const unsigned index = pixel["index"].as<unsigned>();
       if (seen[index]) return "duplicate pixel index";
       Color color;
@@ -141,7 +149,8 @@ inline const char *parseUpdate(JsonVariantConst root, const State &current,
     if (next.minPercent > next.maxPercent) return "minPercent must not exceed maxPercent";
     if (effect.containsKey("tail")) {
       if (!effect["tail"].is<unsigned>() || effect["tail"].as<unsigned>() < 1 ||
-          effect["tail"].as<unsigned>() > kCount) return "tail must be an integer in 1..8";
+          effect["tail"].as<unsigned>() > kCount)
+        return countMessage("tail must be an integer in 1..%u", unsigned(kCount));
       next.tail = effect["tail"].as<unsigned>();
     }
     if (effect.containsKey("curve")) {

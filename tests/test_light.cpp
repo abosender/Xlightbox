@@ -5,8 +5,10 @@
 
 using namespace light;
 static State update(const char *body, const State &current, SavePolicy expected = SavePolicy::Auto) {
-  DynamicJsonDocument document(3072);
-  assert(!parseBody(body, std::strlen(body), document));
+  DynamicJsonDocument document(4096); // matches firmware capacity for 30 pixels
+  const char *bodyError = parseBody(body, std::strlen(body), document);
+  if (bodyError) std::fprintf(stderr, "%s: %s\n", body, bodyError);
+  assert(!bodyError);
   State result;
   SavePolicy policy;
   const char *error = parseUpdate(document.as<JsonVariantConst>(), current, result, policy);
@@ -15,7 +17,7 @@ static State update(const char *body, const State &current, SavePolicy expected 
   return result;
 }
 static void reject(const char *body, const State &current) {
-  DynamicJsonDocument document(3072);
+  DynamicJsonDocument document(4096); // matches firmware capacity for 30 pixels
   State result = current;
   SavePolicy policy = SavePolicy::None;
   const char *error = parseBody(body, std::strlen(body), document);
@@ -30,9 +32,9 @@ int main() {
   assert(defaults.gammaQ == kDefaultGammaQ && tailGamma(defaults) == 1.8);
   State all = update(R"({"color":"#55aAff","brightness":25,"on":true,"save":"now"})", defaults, SavePolicy::Now);
   for (Color c : all.colors) assert(sameColor(c, Color{85,170,255}));
-  State perPixel = update(R"({"pixels":[{"index":0,"color":"#FF0000"},{"index":7,"color":"#0000FF"}],"save":"none"})", all, SavePolicy::None);
+  State perPixel = update(R"({"pixels":[{"index":0,"color":"#FF0000"},{"index":29,"color":"#0000FF"}],"save":"none"})", all, SavePolicy::None);
   assert(!uniform(perPixel) && sameColor(perPixel.colors[1], all.colors[1]));
-  assert(sameColor(perPixel.colors[0], Color{255,0,0}) && sameColor(perPixel.colors[7], Color{0,0,255}));
+  assert(sameColor(perPixel.colors[0], Color{255,0,0}) && sameColor(perPixel.colors[29], Color{0,0,255}));
   State breathe = update(R"({"effect":{"type":"breathe","periodMs":4000,"minPercent":0,"maxPercent":100}})", perPixel);
   assert(breathe.effect == Effect::Breathe && sameColor(breathe.colors[7], perPixel.colors[7]));
   assert(envelope(breathe, 0) == 0 && envelope(breathe, 1000) == 500 &&
@@ -47,15 +49,17 @@ int main() {
   assert(update(R"({"effect":{"type":"flow"}})", darkTail).gammaQ == 125); // absent keeps current
   assert(!sameEffect(flow, darkTail));
   flow.colors.fill(Color{255,255,255}); flow.brightness = 100;
+  // tail = 3: head at index 0 fades over the last two LEDs of the ring.
   assert(sameColor(outputColor(flow, 0, 255, 0), Color{255,255,255}));
-  assert(sameColor(outputColor(flow, 7, 255, 0), Color{123,123,123}));
-  assert(sameColor(outputColor(flow, 6, 255, 0), Color{35,35,35}));
-  assert(sameColor(outputColor(flow, 5, 255, 0), Color{0,0,0}));
-  assert(sameColor(outputColor(flow, 2, 255, 2000), Color{35,35,35}));
+  assert(sameColor(outputColor(flow, kCount - 1, 255, 0), Color{123,123,123}));
+  assert(sameColor(outputColor(flow, kCount - 2, 255, 0), Color{35,35,35}));
+  assert(sameColor(outputColor(flow, kCount - 3, 255, 0), Color{0,0,0}));
+  // Half a period moves the head to kCount/2, so two LEDs behind it is mid-tail.
+  assert(sameColor(outputColor(flow, kCount / 2 - 2, 255, 2000), Color{35,35,35}));
   linearTail.colors.fill(Color{255,255,255}); linearTail.brightness = 100;
   darkTail.colors.fill(Color{255,255,255}); darkTail.brightness = 100;
-  assert(outputColor(linearTail, 7, 255, 0).r == 170); // gamma 1.0 -> linear tail
-  assert(outputColor(darkTail, 7, 255, 0).r < 123);    // gamma 2.5 -> darker tail
+  assert(outputColor(linearTail, kCount - 1, 255, 0).r == 170); // gamma 1.0 -> linear tail
+  assert(outputColor(darkTail, kCount - 1, 255, 0).r < 123);    // gamma 2.5 -> darker tail
   assert(ease(Curve::EaseIn, 0.5) < ease(Curve::Linear, 0.5));
   assert(ease(Curve::EaseOut, 0.5) > ease(Curve::Linear, 0.5));
   assert(ease(Curve::EaseInOut, 0.25) < ease(Curve::Cosine, 0.25));
@@ -76,7 +80,8 @@ int main() {
     R"({"colour":"#FFFFFF"})", R"({"color":"FFFFFF"})", R"({"color":"#FFFFFG"})",
     R"({"color":"#FFFFFF\u0000extra"})", R"({"color":null})", R"({"color":"#FFFFFF","pixels":[]})",
     R"({"pixels":[]})", R"({"pixels":{}})", R"({"pixels":[null]})",
-    R"({"pixels":[{"index":8,"color":"#FFFFFF"}]})", R"({"pixels":[{"index":-1,"color":"#FFFFFF"}]})",
+    R"({"pixels":[{"index":30,"color":"#FFFFFF"}]})", R"({"pixels":[{"index":31,"color":"#FFFFFF"}]})",
+    R"({"pixels":[{"index":-1,"color":"#FFFFFF"}]})",
     R"({"pixels":[{"index":1.2,"color":"#FFFFFF"}]})", R"({"pixels":[{"index":true,"color":"#FFFFFF"}]})",
     R"({"pixels":[{"index":1}]})", R"({"pixels":[{"index":1,"color":"#FFFFFF","other":0}]})",
     R"({"pixels":[{"index":1,"color":"#FF0000"},{"index":1,"color":"#00FF00"}]})",
@@ -85,7 +90,7 @@ int main() {
     R"({"effect":{"type":"breathe","periodMs":499}})", R"({"effect":{"type":"breathe","periodMs":60001}})",
     R"({"effect":{"type":"breathe","periodMs":"4000"}})", R"({"effect":{"type":"breathe","minPercent":80,"maxPercent":20}})",
     R"({"effect":{"type":"breathe","maxPercent":101}})", R"({"effect":{"type":"static","unknown":true}})",
-    R"({"effect":{"type":"flow","tail":0}})", R"({"effect":{"type":"flow","tail":9}})",
+    R"({"effect":{"type":"flow","tail":0}})", R"({"effect":{"type":"flow","tail":31}})",
     R"({"effect":{"type":"flow","tail":3.5}})", R"({"effect":{"type":"flow","curve":"bounce"}})",
     R"({"effect":{"type":"flow","curve":1}})",
     R"({"effect":{"type":"flow","gamma":0.4}})", R"({"effect":{"type":"flow","gamma":3.1}})",
@@ -98,6 +103,40 @@ int main() {
   };
   for (const char *json : invalid) reject(json, breathe);
   assert(update(" {\"brightness\":0} \n", breathe).brightness == 0);
+  // 30-entry payload is the accepted maximum; 31 entries must be rejected.
+  std::string pixels;
+  for (size_t i = 0; i < kCount; ++i) {
+    if (i) pixels += ',';
+    char pixel[48];
+    std::snprintf(pixel, sizeof(pixel), "{\"index\":%zu,\"color\":\"#%02X00%02X\"}", i, unsigned(i), unsigned(i));
+    pixels += pixel;
+  }
+  const std::string full = "{\"pixels\":[" + pixels + "],\"save\":\"none\"}";
+  const State every = update(full.c_str(), breathe, SavePolicy::None);
+  for (size_t i = 0; i < kCount; ++i)
+    assert(sameColor(every.colors[i], Color{uint8_t(i), 0, uint8_t(i)}));
+  const std::string tooMany = "{\"pixels\":[" + pixels + ",{\"index\":0,\"color\":\"#FFFFFF\"}],\"save\":\"none\"}";
+  reject(tooMany.c_str(), breathe); // kCount + 1 entries
+  {
+    // Validation text must name the compiled count, not a hard-coded 8.
+    struct Case { const char *json; const char *message; };
+    const Case cases[] = {
+      {R"({"pixels":[{"index":30,"color":"#FFFFFF"}]})", "pixel index must be an integer in 0..29"},
+      {R"({"effect":{"type":"flow","tail":31}})", "tail must be an integer in 1..30"},
+      {tooMany.c_str(), "pixels must contain 1..30 entries"},
+    };
+    for (const Case &item : cases) {
+      DynamicJsonDocument document(4096); // matches firmware capacity for 30 pixels
+      State result = breathe;
+      SavePolicy policy = SavePolicy::None;
+      assert(!parseBody(item.json, std::strlen(item.json), document));
+      const char *error = parseUpdate(document.as<JsonVariantConst>(), breathe, result, policy);
+      if (!error || std::strcmp(error, item.message))
+        std::fprintf(stderr, "expected \"%s\", got \"%s\"\n", item.message, error ? error : "(accepted)");
+      assert(error && !std::strcmp(error, item.message));
+      assert(equal(result, breathe) && policy == SavePolicy::None);
+    }
+  }
   assert(update(R"({"effect":{"type":"breathe","periodMs":500}})", breathe).periodMs == 500);
   assert(update(R"({"effect":{"type":"breathe","periodMs":60000}})", breathe).periodMs == 60000);
   assert(update(R"({"effect":{"type":"flow","gamma":0.5}})", flow).gammaQ == 25);
@@ -138,45 +177,71 @@ int main() {
     varied.brightness = rand()%101; varied.on = rand()%2;
     varied.effect = Effect(rand()%3); varied.periodMs = 500+rand()%59501;
     varied.minPercent = rand()%101; varied.maxPercent = varied.minPercent + rand()%(101-varied.minPercent);
-    varied.tail = 1+rand()%8; varied.curve = Curve(rand()%5);
+    varied.tail = 1+rand()%kCount; varied.curve = Curve(rand()%5);
     varied.gammaQ = kMinGammaQ + rand()%(kMaxGammaQ-kMinGammaQ+1);
     assert(decode(encode(varied), decoded) && equal(varied, decoded));
   }
+  // v5 layout: version 5, byte 4 = 30, gammaQ at byte 16, colors at byte 17.
+  assert(kRecordSize == 111 && kRecordSizeV4 == 45 && kRecordSizeV3 == 44 && kRecordSizeV2 == 42);
+  assert(kLegacyCount == 8 && good[3] == 5 && good[4] == kCount && good[16] == breathe.gammaQ);
+  assert(good[kRecordSize - 4] == uint8_t(crc32(good.data(), kRecordSize - 4)));
+  State legacy = breathe;
+  for (size_t i = 0; i < kLegacyCount; ++i)
+    legacy.colors[i] = Color{uint8_t(10 + i), uint8_t(20 + i), uint8_t(30 + i)};
+  auto checkMigration = [](const State &migrated, const State &source, bool hasGamma,
+                           uint8_t tail, Curve curve) {
+    assert(migrated.brightness == source.brightness && migrated.on == source.on &&
+           migrated.effect == source.effect && migrated.periodMs == source.periodMs &&
+           migrated.minPercent == source.minPercent && migrated.maxPercent == source.maxPercent);
+    assert(migrated.gammaQ == (hasGamma ? source.gammaQ : kDefaultGammaQ));
+    assert(migrated.tail == tail && migrated.curve == curve);
+    for (size_t i = 0; i < kLegacyCount; ++i) assert(sameColor(migrated.colors[i], source.colors[i]));
+    for (size_t i = kLegacyCount; i < kCount; ++i)
+      assert(sameColor(migrated.colors[i], Color{255, 170, 70})); // warm-yellow default
+  };
   RecordV2 v2{};
-  v2[0] = 'X'; v2[1] = 'L'; v2[2] = 'B'; v2[3] = 2; v2[4] = kCount;
-  v2[5] = breathe.brightness; v2[6] = breathe.on ? 1 : 0; v2[7] = uint8_t(breathe.effect);
-  write32(&v2[8], breathe.periodMs); v2[12] = breathe.minPercent; v2[13] = breathe.maxPercent;
-  for (size_t i = 0; i < kCount; ++i) {
-    v2[14 + 3 * i] = breathe.colors[i].r;
-    v2[15 + 3 * i] = breathe.colors[i].g;
-    v2[16 + 3 * i] = breathe.colors[i].b;
+  v2[0] = 'X'; v2[1] = 'L'; v2[2] = 'B'; v2[3] = 2; v2[4] = kLegacyCount;
+  v2[5] = legacy.brightness; v2[6] = legacy.on ? 1 : 0; v2[7] = uint8_t(legacy.effect);
+  write32(&v2[8], legacy.periodMs); v2[12] = legacy.minPercent; v2[13] = legacy.maxPercent;
+  for (size_t i = 0; i < kLegacyCount; ++i) {
+    v2[14 + 3 * i] = legacy.colors[i].r;
+    v2[15 + 3 * i] = legacy.colors[i].g;
+    v2[16 + 3 * i] = legacy.colors[i].b;
   }
   write32(&v2[kRecordSizeV2 - 4], crc32(v2.data(), kRecordSizeV2 - 4));
   State migrated;
-  assert(decode(v2, migrated) && migrated.effect == breathe.effect &&
-         migrated.periodMs == breathe.periodMs && migrated.curve == Curve::Cosine &&
-         migrated.tail == 8 && migrated.gammaQ == kDefaultGammaQ &&
-         sameColor(migrated.colors[7], breathe.colors[7]));
+  assert(decode(v2, migrated));
+  checkMigration(migrated, legacy, false, 8, Curve::Cosine); // v2 had no tail/curve/gamma
   RecordV3 v3{};
-  v3[0] = 'X'; v3[1] = 'L'; v3[2] = 'B'; v3[3] = 3; v3[4] = kCount;
-  v3[5] = breathe.brightness; v3[6] = breathe.on ? 1 : 0; v3[7] = uint8_t(breathe.effect);
-  write32(&v3[8], breathe.periodMs); v3[12] = breathe.minPercent; v3[13] = breathe.maxPercent;
-  v3[14] = breathe.tail; v3[15] = uint8_t(breathe.curve);
-  for (size_t i = 0; i < kCount; ++i) {
-    v3[16 + 3 * i] = breathe.colors[i].r;
-    v3[17 + 3 * i] = breathe.colors[i].g;
-    v3[18 + 3 * i] = breathe.colors[i].b;
+  v3[0] = 'X'; v3[1] = 'L'; v3[2] = 'B'; v3[3] = 3; v3[4] = kLegacyCount;
+  v3[5] = legacy.brightness; v3[6] = legacy.on ? 1 : 0; v3[7] = uint8_t(legacy.effect);
+  write32(&v3[8], legacy.periodMs); v3[12] = legacy.minPercent; v3[13] = legacy.maxPercent;
+  v3[14] = legacy.tail; v3[15] = uint8_t(legacy.curve);
+  for (size_t i = 0; i < kLegacyCount; ++i) {
+    v3[16 + 3 * i] = legacy.colors[i].r;
+    v3[17 + 3 * i] = legacy.colors[i].g;
+    v3[18 + 3 * i] = legacy.colors[i].b;
   }
   write32(&v3[kRecordSizeV3 - 4], crc32(v3.data(), kRecordSizeV3 - 4));
-  assert(decode(v3, migrated) && migrated.effect == breathe.effect &&
-         migrated.tail == breathe.tail && migrated.curve == breathe.curve &&
-         migrated.gammaQ == kDefaultGammaQ && sameColor(migrated.colors[7], breathe.colors[7]));
+  assert(decode(v3, migrated));
+  checkMigration(migrated, legacy, false, legacy.tail, legacy.curve); // v3 keeps tail/curve only
   State gammaState = breathe; gammaState.gammaQ = 125;
   assert(decode(encode(gammaState), decoded) && equal(decoded, gammaState));
-  Record oldV4 = good; oldV4[16] = 100; // 2.2.3 curveStrength 100 -> gamma 2.0
-  write32(&oldV4[kRecordSize - 4], crc32(oldV4.data(), kRecordSize - 4));
-  assert(decode(oldV4, migrated) && migrated.gammaQ == 100 && tailGamma(migrated) == 2.0 &&
-         migrated.curve == breathe.curve && sameColor(migrated.colors[7], breathe.colors[7]));
+  RecordV4 oldV4{};
+  legacy.gammaQ = 100; // v4 stores gammaQ; 2.2.3 curveStrength 100 -> gamma 2.0
+  oldV4[0] = 'X'; oldV4[1] = 'L'; oldV4[2] = 'B'; oldV4[3] = 4; oldV4[4] = kLegacyCount;
+  oldV4[5] = legacy.brightness; oldV4[6] = legacy.on ? 1 : 0; oldV4[7] = uint8_t(legacy.effect);
+  write32(&oldV4[8], legacy.periodMs); oldV4[12] = legacy.minPercent; oldV4[13] = legacy.maxPercent;
+  oldV4[14] = legacy.tail; oldV4[15] = uint8_t(legacy.curve); oldV4[16] = 100; // gamma 2.0
+  for (size_t i = 0; i < kLegacyCount; ++i) {
+    oldV4[17 + 3 * i] = legacy.colors[i].r;
+    oldV4[18 + 3 * i] = legacy.colors[i].g;
+    oldV4[19 + 3 * i] = legacy.colors[i].b;
+  }
+  write32(&oldV4[kRecordSizeV4 - 4], crc32(oldV4.data(), kRecordSizeV4 - 4));
+  assert(decode(oldV4, migrated));
+  checkMigration(migrated, legacy, true, legacy.tail, legacy.curve);
+  assert(migrated.gammaQ == 100 && tailGamma(migrated) == 2.0); // v4 stored gammaQ
   for (uint8_t gammaQ : {uint8_t(0), uint8_t(24), uint8_t(151)}) {
     Record badGamma = good; badGamma[16] = gammaQ;
     write32(&badGamma[kRecordSize - 4], crc32(badGamma.data(), kRecordSize - 4));
@@ -185,10 +250,26 @@ int main() {
   Record loopCurve = good; loopCurve[15] = 5; // 2.2.3 Loop is invalid under the 5-curve model
   write32(&loopCurve[kRecordSize - 4], crc32(loopCurve.data(), kRecordSize - 4));
   assert(!decode(loopCurve, migrated));
+  { // Version 5 requires the 30-LED size and count; version 4 requires 45/8.
+    Record wrongVersion = good; wrongVersion[3] = 4; // v4 tag on a 111-byte record
+    write32(&wrongVersion[kRecordSize - 4], crc32(wrongVersion.data(), kRecordSize - 4));
+    assert(!decode(wrongVersion, migrated));
+    Record wrongCount = good; wrongCount[4] = kLegacyCount; // v5 tag with the 8-LED count
+    write32(&wrongCount[kRecordSize - 4], crc32(wrongCount.data(), kRecordSize - 4));
+    assert(!decode(wrongCount, migrated));
+    RecordV4 legacyV5Tag = oldV4; legacyV5Tag[3] = 5; // v5 tag on a 45-byte record
+    write32(&legacyV5Tag[kRecordSizeV4 - 4], crc32(legacyV5Tag.data(), kRecordSizeV4 - 4));
+    assert(!decode(legacyV5Tag, migrated));
+    RecordV4 legacyCount = oldV4; legacyCount[4] = kCount; // 45-byte record claiming 30 LEDs
+    write32(&legacyCount[kRecordSizeV4 - 4], crc32(legacyCount.data(), kRecordSizeV4 - 4));
+    assert(!decode(legacyCount, migrated));
+    assert(!decode(&good[0], kRecordSize - 1, migrated)); // truncated payload
+    assert(!decode(&good[0], kRecordSizeV3, migrated));   // aliased legacy size
+  }
   const uint64_t old = (uint64_t(0x5841) << 48) | (uint64_t(1) << 32) | (uint64_t(25) << 24) | 0x55aaff;
   assert(decodeLegacy(old, decoded) && equal(decoded, all));
   assert(!decodeLegacy(0, decoded));
   assert(!decodeLegacy(old | (uint64_t(1) << 40), decoded));
   assert(!decodeLegacy((old & ~(uint64_t(0xff)<<24)) | (uint64_t(101)<<24), decoded));
-  std::printf("PASS: v4 persistence round trips, %zu corruption cases, v2/v3/v4 migration\n", good.size() * 8);
+  std::printf("PASS: v5 persistence round trips, %zu corruption cases, v2/v3/v4 (8-LED) migration\n", good.size() * 8);
 }

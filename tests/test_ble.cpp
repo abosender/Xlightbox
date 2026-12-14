@@ -22,6 +22,11 @@ int main() {
       assert(std::string(assembly.data.data(), assembly.size) == text);
     }
   }
+  // MTU 517 asks for 514-byte writes; the frame cap stays 512 bytes total.
+  const std::string wide(2048, 'w');
+  assert(kMaxFrame == 512 && kHeader == 6);
+  assert(frame(wide.data(), wide.size(), 0, 1, 0, 517 - 3, packet) == kMaxFrame);
+  assert(frame(wide.data(), wide.size(), 0, 1, 0, 247 - 3, packet) == 244); // legacy MTU 247
   const std::string text(2049, 'x');
   assert(frame(text.data(), text.size(), 0, 1, 0, 20, packet) == 0);
   auto first = [&]() { return frame(text.data(), 2048, 0, 1, 0, 20, packet); };
@@ -33,7 +38,7 @@ int main() {
     if (mutation == 3) packet[4] = 1;
     if (mutation == 4) packet[1] = 0;
     if (mutation == 5) n = 6;
-    if (mutation == 6) n = 245;
+    if (mutation == 6) n = kMaxFrame + 1;
     assert(a.accept(packet, n, 0) == Result::Invalid);
   }
   for (int mutation = 0; mutation < 5; ++mutation) {

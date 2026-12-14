@@ -165,7 +165,7 @@ void fillState(JsonObject document, int code = 200) {
   }
 }
 void fillInfo(JsonObject document) {
-  document["apiVersion"] = 1; document["firmwareVersion"] = "2.2.1";
+  document["apiVersion"] = 1; document["firmwareVersion"] = "2.2.2";
   document["device"] = "Xlightbox"; document["deviceId"] = WiFi.softAPmacAddress();
   document["ledCount"] = light::kCount; document["maxOutput"] = config::kMaxOutput;
   document["maxRequestBytes"] = 2048; document["autoSaveMs"] = config::kAutoSaveMs;
@@ -190,7 +190,7 @@ void fillInfo(JsonObject document) {
   ble["encrypted"] = true; ble["maxConnections"] = 1; ble["ready"] = lightble::ready();
 }
 void apiState(int code = 200) {
-  DynamicJsonDocument document(3072);
+  DynamicJsonDocument document(4096); // 30-pixel palette needs ~3.4 KB.
   fillState(document.to<JsonObject>(), code);
   sendJson(document, code);
 }
@@ -259,7 +259,7 @@ bool readApiBody(JsonDocument &document, bool optional = false) {
   return true;
 }
 void apiUpdate() {
-  DynamicJsonDocument document(3072);
+  DynamicJsonDocument document(4096); // A 30-pixel payload deserializes to ~3.2 KB.
   if (!readApiBody(document)) return;
   LightState next;
   light::SavePolicy policy;
@@ -384,7 +384,7 @@ void checkSerialStatus() {
            apConfig.ap.beacon_interval, int(powerResult), int(txPower),
            apAddress.c_str(), apMac.c_str());
   Serial.println(response);
-  Serial.printf("{\"firmwareVersion\":\"2.2.1\",\"bleReady\":%s,\"bleConnected\":%s,\"bleEncrypted\":%s}\n",
+  Serial.printf("{\"firmwareVersion\":\"2.2.2\",\"bleReady\":%s,\"bleConnected\":%s,\"bleEncrypted\":%s}\n",
                 lightble::ready() ? "true" : "false", lightble::connected() ? "true" : "false",
                 lightble::encrypted() ? "true" : "false");
 }
@@ -402,8 +402,8 @@ void setup() {
     if (preferences.isKey("state_v2")) {
       const size_t length = preferences.getBytesLength("state_v2");
       uint8_t stored[light::kRecordSize]{};
-      if ((length == light::kRecordSize || length == light::kRecordSizeV3 ||
-           length == light::kRecordSizeV2) &&
+      if ((length == light::kRecordSize || length == light::kRecordSizeV4 ||
+           length == light::kRecordSizeV3 || length == light::kRecordSizeV2) &&
           preferences.getBytes("state_v2", stored, length) == length &&
           light::decode(stored, length, state)) {
         savedState = state; hasSavedState = true;

@@ -1,4 +1,4 @@
-# BLE API v1（韌體 2.1.0 起）
+# BLE API v1（韌體 2.1.0 起；客戶版 2.2.2）
 
 ESP32-C3 同時啟動 `Xlightbox` Wi-Fi AP 與 BLE Peripheral。硬體接線不變，不需額外藍牙模組。BLE 可在手機未連裝置 Wi-Fi 時單獨控制，也可與 Wi-Fi 控制者同時使用。
 
@@ -23,7 +23,7 @@ App 以 service UUID 掃描，不能只依名稱判斷。多台裝置用 `info.d
 
 1. 取得 Android 藍牙權限、啟用藍牙，以 UUID 掃描並選擇裝置。
 2. GATT connect → 等待系統配對／bond → discover services。
-3. 可要求 MTU 247；使用 callback 回報的實際值。未協商則按 MTU 23。
+3. 建議要求 MTU 517（舊版可只要求 247）；使用 callback 回報的實際值。未協商則按 MTU 23。
 4. 呼叫 `setCharacteristicNotification(response, true)`，再將 CCCD 寫成 `02 00`，等待 descriptor write 成功。
 5. 送 `info`、`get`，之後送 `set` 或 `save`。每個 fragment 用 Write with response 並等待 callback，完整 response 收完才能開始下一個請求。
 6. 閒置時每 1～2 秒 `get` 同步 Wi-Fi 更新；沒有主動狀態推播，呼吸不逐幀傳輸。
@@ -32,7 +32,7 @@ Android：[BLE client](../examples/android/XlightboxBleClient.kt)、[編解碼](
 
 ## JSON API
 
-先將 UTF-8 JSON 編成下節的 GATT frames，不能直接寫裸 JSON。完整 JSON（含 envelope）最多 2048 bytes。
+先將 UTF-8 JSON 編成下節的 GATT frames，不能直接寫裸 JSON。完整 JSON（含 envelope）最多 2048 bytes；30 顆完整 state 約 1 KB，仍在上限內。
 
 | BLE request | 對應 Wi-Fi API | 回應 body |
 |---|---|---|
@@ -43,7 +43,7 @@ Android：[BLE client](../examples/android/XlightboxBleClient.kt)、[編解碼](
 
 `state` 沿用 [HTTP API](api.md) 的 Update schema。`op` 大小寫敏感；未知欄位拒絕。`info/get/save` 不接受額外 state。完整 set 驗證成功才套用，不會只改前幾顆。
 
-**8 顆各自不同色、4 秒同步呼吸並保存：**
+**30 顆各自不同色、4 秒同步呼吸並保存：**
 
 ```json
 {
@@ -53,13 +53,35 @@ Android：[BLE client](../examples/android/XlightboxBleClient.kt)、[編解碼](
     "brightness": 60,
     "pixels": [
       {"index":0,"color":"#FF0000"},
-      {"index":1,"color":"#FF8000"},
-      {"index":2,"color":"#FFFF00"},
-      {"index":3,"color":"#00FF00"},
-      {"index":4,"color":"#00FFFF"},
-      {"index":5,"color":"#0000FF"},
-      {"index":6,"color":"#8000FF"},
-      {"index":7,"color":"#FF00FF"}
+      {"index":1,"color":"#FF4000"},
+      {"index":2,"color":"#FF8000"},
+      {"index":3,"color":"#FFBF00"},
+      {"index":4,"color":"#FFFF00"},
+      {"index":5,"color":"#BFFF00"},
+      {"index":6,"color":"#80FF00"},
+      {"index":7,"color":"#40FF00"},
+      {"index":8,"color":"#00FF00"},
+      {"index":9,"color":"#00FF40"},
+      {"index":10,"color":"#00FF80"},
+      {"index":11,"color":"#00FFBF"},
+      {"index":12,"color":"#00FFFF"},
+      {"index":13,"color":"#00BFFF"},
+      {"index":14,"color":"#0080FF"},
+      {"index":15,"color":"#0040FF"},
+      {"index":16,"color":"#0000FF"},
+      {"index":17,"color":"#4000FF"},
+      {"index":18,"color":"#8000FF"},
+      {"index":19,"color":"#BF00FF"},
+      {"index":20,"color":"#FF00FF"},
+      {"index":21,"color":"#FF00BF"},
+      {"index":22,"color":"#FF0080"},
+      {"index":23,"color":"#FF0040"},
+      {"index":24,"color":"#FF0000"},
+      {"index":25,"color":"#FF4000"},
+      {"index":26,"color":"#FF8000"},
+      {"index":27,"color":"#FFBF00"},
+      {"index":28,"color":"#FFFF00"},
+      {"index":29,"color":"#BFFF00"}
     ],
     "effect": {"type":"breathe","periodMs":4000,"minPercent":10,"maxPercent":100},
     "save": "now"
@@ -67,7 +89,7 @@ Android：[BLE client](../examples/android/XlightboxBleClient.kt)、[編解碼](
 }
 ```
 
-每顆 RGB 獨立，呼吸週期／明暗範圍共用；未支援每顆不同頻率或相位。週期 500～60000ms，亮度及明暗百分比 0～100。未指定的 LED／欄位保留原值；整圈 `color` 與 `pixels` 不能同時傳送。
+每顆 RGB 獨立，呼吸週期／明暗範圍共用；未支援每顆不同頻率或相位。週期 500～60000ms，亮度及明暗百分比 0～100。未指定的 LED／欄位保留原值；整條 `color` 與 `pixels` 不能同時傳送。
 
 其他範例：
 
@@ -101,7 +123,7 @@ Android：[BLE client](../examples/android/XlightboxBleClient.kt)、[編解碼](
 
 `save=auto`（省略時預設）約 1 秒不再變動後保存；`now` 回應前保存；`none` 是 RAM 預覽並停用目前全域自動保存，直到後續 auto／now／save 指令啟用。保存策略為共用狀態，Wi-Fi 控制者也可修改或保存它。get 不啟用自動保存；以 saved=true 判斷保存成功，不能只看 ATT write 成功。
 
-NVS 仍為 state_v2，與 2.0.0 相容（v2／v3／v4 可讀，新寫入為 45-byte v4）；兩種傳輸保存同一組設定，`effect.gamma` 也走同一驗證與補值路徑。重新供電恢復配色與效果，呼吸相位不保存。
+NVS 仍為 state_v2，與 2.0.0 相容（v2／v3／v4 可讀，新寫入為 111-byte v5；舊 8 顆資料遷移時 LED 8～29 補暖黃 `#FFAA46`）；兩種傳輸保存同一組設定，`effect.gamma` 也走同一驗證與補值路徑。重新供電恢復配色與效果，呼吸相位不保存。
 
 ## GATT frame v1
 
@@ -115,7 +137,7 @@ Command 與 Response 使用相同 framing：6-byte header + 非空 payload。
 | 4 | 2 | sequence，little endian，每個訊息從 0 連續遞增 |
 | 6 | 可變 | JSON UTF-8 bytes，重組後才解碼 |
 
-frame 上限 `min(實際 MTU - 3, 244)`；payload 上限再扣 6。MTU 23 → payload 14；MTU 247 → payload 238。即使 MTU 517 仍限制 frame ≤244。單一 frame 同時 START+END，flags=03。可在 UTF-8 字元中間分段，不可將每段各自解碼。
+frame 上限 `min(實際 MTU - 3, kMaxFrame=512)`；payload 上限再扣 6。MTU 23 → payload 14；MTU 247 → payload 238；MTU 517 → payload 506（512 - 6）。舊 MTU-247 用戶端仍可運作。單一 frame 同時 START+END，flags=03。可在 UTF-8 字元中間分段，不可將每段各自解碼。
 
 requestId=1 的 `{"op":"get"}`：
 
@@ -137,4 +159,4 @@ BLE 不關閉 AP；呼吸不等待 App、不逐幀寫 Flash。舊網頁操作仍
 
 ESP32-C3 共用 2.4GHz 射頻，採時分共存；固定框架啟用 `CONFIG_ESP32_WIFI_SW_COEXIST_ENABLE`，編譯時另檢查此設定。Espressif 將 SoftAP 連線中／已連線加 BLE 的組合列為可用但效能不穩定，不能視為兩個獨立無線電；需實測延遲、距離及同時連線穩定性。參考 [ESP32-C3 RF coexistence](https://docs.espressif.com/projects/esp-idf/en/stable/esp32c3/api-guides/coexist.html)。
 
-已通過編譯與主機協定測試，尚未新版 BLE 燒錄、Android 真機配對及雙無線壓力驗收，見 [validation.md](validation.md)。
+已通過編譯與主機協定測試（含 MTU-517 與 frame 邊界）；30 顆實機、MTU-517 實機連線與 v2／v3／v4 遷移實機驗收仍待完成，見 [validation.md](validation.md)。

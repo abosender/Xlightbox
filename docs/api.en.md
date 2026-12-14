@@ -6,7 +6,7 @@ Machine-readable specification: [OpenAPI 3.0](openapi.yaml). Android integration
 
 Firmware **2.1.0 and later** also provides a [BLE GATT API](ble-api.md) that shares this page's state/Update fields, validation, and NVS settings. HTTP paths remain compatible; info adds transports and BLE capability data. The last valid update actually applied by the device takes effect, whether it comes from Wi-Fi or BLE.
 
-Firmware **2.2.0 and later** adds `type:"flow"` (comet flow), `tail` (number of LEDs lit at the same time, 1-8), and `curve` (`linear`/`easeIn`/`easeOut`/`easeInOut`/`cosine`) to `effect`; `breathe` also accepts `curve`. **From 2.2.1**, the tail decays uniformly with gamma 1.8 from the head (1.0) down to 0, `effect.gamma` can be set from 0.5 to 3.0 (default 1.8; 1.0 is linear), and the head is always the brightest. Clients on 2.0/2.1 can still send only `static`/`breathe`; omitted new fields retain their current values.
+Firmware **2.2.0 and later** adds `type:"flow"` (comet flow), `tail` (number of LEDs lit at the same time, 1-30), and `curve` (`linear`/`easeIn`/`easeOut`/`easeInOut`/`cosine`) to `effect`; `breathe` also accepts `curve`. **From 2.2.1**, the tail decays uniformly with gamma 1.8 from the head (1.0) down to 0, `effect.gamma` can be set from 0.5 to 3.0 (default 1.8; 1.0 is linear), and the head is always the brightest. **From 2.2.2** this is the customer 30-LED build: `config::kLedCount=30`, `light::kCount=30`, and both `ledCount` and the validation ranges come from the compiled count instead of a fixed 8; the messages are `pixels must contain 1..30 entries`, `pixel index must be an integer in 0..29`, and `tail must be an integer in 1..30`. Clients on 2.0/2.1 can still send only `static`/`breathe`; omitted new fields retain their current values.
 
 ## Endpoints
 
@@ -27,23 +27,21 @@ POST uses `Content-Type: application/json` and `Content-Length`, with a maximum 
 {"color":"#FFAA46","brightness":40,"on":true,"effect":{"type":"static"},"save":"now"}
 ```
 
-`color` sets all 8 LEDs. `brightness` is an integer from 0 to 100, and `on` is a JSON boolean. Changing only `color` does not stop an existing breathe effect; to switch to steady on you must send `effect.type=static`.
+`color` sets all 30 LEDs. `brightness` is an integer from 0 to 100, and `on` is a JSON boolean. Changing only `color` does not stop an existing breathe effect; to switch to steady on you must send `effect.type=static`.
 
 ## Different color per LED
 
-LED indices are `0` to `7`, starting from the first LED that receives data on the ring's DIN, in the order determined by the actual wiring; neither clockwise order nor index 0 being at the top is guaranteed. To confirm positions, first set the whole ring to black, then light index 0 alone.
+LED indices are `0` to `29`, starting from the first LED that receives data on the strip's DIN, in the order determined by the actual wiring; neither clockwise order nor index 0 being at the top is guaranteed. To confirm positions, first set the whole strip to black, then light index 0 alone.
 
 ```json
 {
   "pixels": [
     {"index":0,"color":"#FF0000"},
     {"index":1,"color":"#FF8000"},
-    {"index":2,"color":"#FFFF00"},
-    {"index":3,"color":"#00FF00"},
-    {"index":4,"color":"#00FFFF"},
-    {"index":5,"color":"#0000FF"},
-    {"index":6,"color":"#8000FF"},
-    {"index":7,"color":"#FF0080"}
+    {"index":10,"color":"#FFFF00"},
+    {"index":19,"color":"#00FF00"},
+    {"index":20,"color":"#00FFFF"},
+    {"index":29,"color":"#FF00FF"}
   ],
   "brightness":50,
   "on":true,
@@ -52,7 +50,7 @@ LED indices are `0` to `7`, starting from the first LED that receives data on th
 }
 ```
 
-To change only LED 3, send `{"pixels":[{"index":3,"color":"#FFFFFF"}],"save":"auto"}`. You can send 1 to 8 entries at a time; the other LEDs are retained. `color` and `pixels` must not appear together. Duplicate indices, out-of-range values, unknown fields, wrong types, and invalid color codes are all rejected, and the whole request is applied only after all validation passes. Each LED can use RGB values to adjust its relative brightness; `brightness` remains the overall ring brightness.
+To change only LED 3, send `{"pixels":[{"index":3,"color":"#FFFFFF"}],"save":"auto"}`. You can send 1 to 30 entries at a time; the other LEDs are retained. `color` and `pixels` must not appear together. Duplicate indices, out-of-range values, unknown fields, wrong types, and invalid color codes are all rejected, and the whole request is applied only after all validation passes. Each LED can use RGB values to adjust its relative brightness; `brightness` remains the overall strip brightness.
 
 ## Breathe
 
@@ -75,7 +73,7 @@ Make the current colors breathe in sync:
 | `maxPercent` | Percentage of overall brightness at the brightest point, 0-100; initially 100, must be >= minPercent |
 | `curve` | `linear`/`easeIn`/`easeOut`/`easeInOut`/`cosine`; initially `cosine` |
 
-Omitted parameters retain their previous values. All 8 LEDs use the same `curve` (default cosine) and the same phase while keeping their individual colors; this version does not provide per-LED period or phase. With overall brightness at 60% and a breathe range of 10-100%, the effective overall brightness varies between 6% and 60%, after which the `kMaxOutput=128` output limit is applied. `minPercent=0` turns the LEDs off at the bottom of the cycle; min=max gives a fixed multiplier.
+Omitted parameters retain their previous values. All 30 LEDs use the same `curve` (default cosine) and the same phase while keeping their individual colors; this version does not provide per-LED period or phase. With overall brightness at 60% and a breathe range of 10-100%, the effective overall brightness varies between 6% and 60%, after which the `kMaxOutput=128` output limit is applied. `minPercent=0` turns the LEDs off at the bottom of the cycle; min=max gives a fixed multiplier.
 
 The ESP32 keeps its own timing, so the effect continues while the app is offline. The target update interval is 20 ms (about 50 fps), and Flash is not written on every frame; slow or incomplete requests on the synchronous HTTP server can still delay the animation, so hard real-time behavior is not claimed.
 
@@ -95,9 +93,7 @@ The comet-like flow is computed by the firmware itself; the app only sends the c
   "brightness":60,
   "pixels":[
     {"index":0,"color":"#FF0000"},{"index":1,"color":"#FF8000"},
-    {"index":2,"color":"#FFFF00"},{"index":3,"color":"#00FF00"},
-    {"index":4,"color":"#00FFFF"},{"index":5,"color":"#0000FF"},
-    {"index":6,"color":"#8000FF"},{"index":7,"color":"#FF0080"}
+    {"index":2,"color":"#FFFF00"},{"index":3,"color":"#00FF00"}
   ],
   "effect":{"type":"flow","periodMs":2000,"tail":3,"curve":"easeInOut"},
   "save":"now"
@@ -107,7 +103,7 @@ The comet-like flow is computed by the firmware itself; the app only sends the c
 | Field | Meaning / limits |
 |---|---|
 | `periodMs` | Time for the head to travel once around the ring, 500-60000 ms; initially 4000 |
-| `tail` | Number of LEDs lit at the same time (including the head), 1-8; initially 8 |
+| `tail` | Number of LEDs lit at the same time (including the head), 1-30; initially 8 |
 | `curve` | Curve applied to the head position, same options as above; initially `cosine` |
 | `gamma` | Gamma for tail brightness, 0.5-3.0; initially 1.8. 1.0 is linear; larger values make the tail darker, smaller values make it more uniform |
 
@@ -133,12 +129,23 @@ GET, and a successful POST to state or save, all return the same structure:
 
 ```json
 {
-  "apiVersion":1,"revision":2,"on":true,"brightness":60,"ledCount":8,
+  "apiVersion":1,"revision":2,"on":true,"brightness":60,"ledCount":30,
   "pixels":[
-    {"index":0,"color":"#FF0000"},{"index":1,"color":"#FF8000"},
-    {"index":2,"color":"#FFFF00"},{"index":3,"color":"#00FF00"},
-    {"index":4,"color":"#00FFFF"},{"index":5,"color":"#0000FF"},
-    {"index":6,"color":"#8000FF"},{"index":7,"color":"#FF0080"}
+    {"index":0,"color":"#FF0000"},{"index":1,"color":"#FF4000"},
+    {"index":2,"color":"#FF8000"},{"index":3,"color":"#FFBF00"},
+    {"index":4,"color":"#FFFF00"},{"index":5,"color":"#BFFF00"},
+    {"index":6,"color":"#80FF00"},{"index":7,"color":"#40FF00"},
+    {"index":8,"color":"#00FF00"},{"index":9,"color":"#00FF40"},
+    {"index":10,"color":"#00FF80"},{"index":11,"color":"#00FFBF"},
+    {"index":12,"color":"#00FFFF"},{"index":13,"color":"#00BFFF"},
+    {"index":14,"color":"#0080FF"},{"index":15,"color":"#0040FF"},
+    {"index":16,"color":"#0000FF"},{"index":17,"color":"#4000FF"},
+    {"index":18,"color":"#8000FF"},{"index":19,"color":"#BF00FF"},
+    {"index":20,"color":"#FF00FF"},{"index":21,"color":"#FF00BF"},
+    {"index":22,"color":"#FF0080"},{"index":23,"color":"#FF0040"},
+    {"index":24,"color":"#FF0000"},{"index":25,"color":"#FF4000"},
+    {"index":26,"color":"#FF8000"},{"index":27,"color":"#FFBF00"},
+    {"index":28,"color":"#FFFF00"},{"index":29,"color":"#BFFF00"}
   ],
   "effect":{"type":"breathe","periodMs":4000,"minPercent":10,"maxPercent":100,"tail":8,"curve":"cosine","gamma":1.8},
   "saved":true,"storageOk":true,"savePolicy":"auto","maxOutput":128,"applied":true
@@ -158,7 +165,7 @@ The response returns the configuration, not the instantaneous PWM of the breathi
 | 415 | `unsupported_media_type` | Content-Type is not application/json |
 | 503 | `storage_failed` | Applied but the immediate save failed; returns the full state plus error, applied=true |
 
-Generic error: `{"error":{"code":"invalid_argument","message":"pixel index must be an integer in 0..7"},"applied":false}`.
+Generic error: `{"error":{"code":"invalid_argument","message":"pixel index must be an integer in 0..29"},"applied":false}`.
 
 On 503, do not display "saved"; the firmware retries in auto-save mode. If NVS initialization fails, a reboot or a partition check is required. The 2048-byte limit is enforced in the application handler; the underlying WebServer reads the request first, so it is not a network-level protection against arbitrarily large requests exhausting memory. This interface is intended for local AP control.
 
@@ -170,11 +177,11 @@ The legacy POST requires `color=#RRGGBB`, `brightness=0..100`, and `on=0|1`; `sa
 
 ## NVS and upgrades
 
-Namespace `xlightbox` / key `state_v2` uses a single 45-byte blob storing the format tag, the 8 RGB values, overall brightness, on/off, effect, `gammaQ` (gamma times 50), and CRC32, avoiding per-field writes that would produce mixed configurations. Reading checks the length, format, CRC, and ranges; invalid data falls back to the warm-yellow default.
+Namespace `xlightbox` / key `state_v2` uses a single 111-byte blob (v5) storing the format tag, the 30 RGB values, overall brightness, on/off, effect, `gammaQ` (gamma times 50), and CRC32, avoiding per-field writes that would produce mixed configurations. The version byte is 5, `gammaQ` is at byte 16, and the colors start at byte 17 (21 + 30×3). Reading checks the length, format, CRC, and ranges; invalid data falls back to the warm-yellow default.
 
-v2 (42 bytes), v3 (44 bytes), and v4 (45 bytes) are readable; v2/v3 load with gamma 1.8, and v4 reads `gammaQ` from byte 16 (25-150, corresponding to gamma 0.5-3.0). Legacy pre-release v4 records from the earlier curve-strength build have the same length and offsets, so their byte 16 (formerly curveStrength, 100 on real boards) is interpreted as gamma 2.0; the legacy Loop curve value 5 is treated as corrupt under the five curve models. Saves are always written as v4, and colors, tail, curve, and gamma are all preserved. The current API does not accept `curveStrength`/`loop`; the above describes only the compatible read behavior for legacy NVS records.
+Legacy 8-LED formats remain readable: v2 (42 bytes = 18 + 8×3), v3 (44 bytes), and v4 (45 bytes); v2/v3 load with gamma 1.8, and v4 reads `gammaQ` from byte 16 (25-150, corresponding to gamma 0.5-3.0). On migration LEDs 0-7 keep their colors, LEDs 8-29 are filled with the default warm yellow `#FFAA46`, gamma/tail/curve are preserved, and the next save writes v5. Legacy pre-release v4 records from the earlier curve-strength build have the same length and offsets, so their byte 16 (formerly curveStrength, 100 on real boards) is interpreted as gamma 2.0; the legacy Loop curve value 5 is treated as corrupt under the five curve models. The current API does not accept `curveStrength`/`loop`; the above describes only the compatible read behavior for legacy NVS records.
 
-The legacy `state` 64-bit value is read only when `state_v2` does not exist, and is converted to 8 LEDs of the same color in steady on mode, completing migration after an auto-save. The legacy key is retained but no longer synchronized; downgrading reads the old value rather than the latest configuration from the newer firmware, and older firmware cannot display per-LED or breathe settings.
+The legacy `state` 64-bit value is read only when `state_v2` does not exist, and is converted to 30 LEDs of the same color in steady on mode, completing migration after an auto-save. The legacy key is retained but no longer synchronized; downgrading reads the old value rather than the latest configuration from the newer firmware, and older firmware cannot display per-LED or breathe settings.
 
 After saving, colors, mode, and parameters can be restored; an uncommitted RAM preview may be lost. Holding BOOT for three seconds restores warm yellow, 40%, whole-ring single-color steady on, and saves it. See the [Espressif Preferences API](https://docs.espressif.com/projects/arduino-esp32/en/latest/api/preferences.html).
 

@@ -1,4 +1,4 @@
-# BLE API v1 (firmware 2.1.0 and later)
+# BLE API v1 (firmware 2.1.0 and later; customer build 2.2.2)
 
 The ESP32-C3 starts the `Xlightbox` Wi-Fi AP and a BLE peripheral at the same time. The hardware wiring is unchanged and no additional Bluetooth module is needed. BLE can control the device on its own while the phone is not connected to the device Wi-Fi, and can also be used at the same time as Wi-Fi controllers.
 
@@ -23,7 +23,7 @@ The implementation uses a fixed [NimBLE-Arduino 2.3.6](https://github.com/h2zero
 
 1. Obtain the Android Bluetooth permissions, enable Bluetooth, scan by UUID, and select the device.
 2. GATT connect → wait for system pairing / bond → discover services.
-3. You may request MTU 247; use the actual value reported by the callback. If it is not negotiated, assume MTU 23.
+3. Prefer to request MTU 517 (older clients may request only 247); use the actual value reported by the callback. If it is not negotiated, assume MTU 23.
 4. Call `setCharacteristicNotification(response, true)`, then write the CCCD as `02 00`, and wait for the descriptor write to succeed.
 5. Send `info` and `get`, then send `set` or `save`. Use Write with response for every fragment and wait for the callback; the complete response must be fully received before the next request can start.
 6. When idle, `get` every 1 to 2 seconds to sync Wi-Fi updates; there is no active state push, and breathing is not transmitted frame by frame.
@@ -32,7 +32,7 @@ Android: [BLE client](../examples/android/XlightboxBleClient.kt), [codec](../exa
 
 ## JSON API
 
-First encode the UTF-8 JSON into the GATT frames of the next section; raw JSON cannot be written directly. The complete JSON (including the envelope) is at most 2048 bytes.
+First encode the UTF-8 JSON into the GATT frames of the next section; raw JSON cannot be written directly. The complete JSON (including the envelope) is at most 2048 bytes; a complete 30-pixel state is about 1 KB, so it still fits.
 
 | BLE request | Corresponding Wi-Fi API | Response body |
 |---|---|---|
@@ -43,7 +43,7 @@ First encode the UTF-8 JSON into the GATT frames of the next section; raw JSON c
 
 `state` follows the Update schema of the [HTTP API](api.md). `op` is case-sensitive; unknown fields are rejected. `info/get/save` do not accept an extra state. A complete set is applied only after validation succeeds; it does not change only the first few pixels.
 
-**8 pixels each with a different color, synchronized 4-second breathing, and saved:**
+**30 pixels each with a different color, synchronized 4-second breathing, and saved:**
 
 ```json
 {
@@ -53,13 +53,35 @@ First encode the UTF-8 JSON into the GATT frames of the next section; raw JSON c
     "brightness": 60,
     "pixels": [
       {"index":0,"color":"#FF0000"},
-      {"index":1,"color":"#FF8000"},
-      {"index":2,"color":"#FFFF00"},
-      {"index":3,"color":"#00FF00"},
-      {"index":4,"color":"#00FFFF"},
-      {"index":5,"color":"#0000FF"},
-      {"index":6,"color":"#8000FF"},
-      {"index":7,"color":"#FF00FF"}
+      {"index":1,"color":"#FF4000"},
+      {"index":2,"color":"#FF8000"},
+      {"index":3,"color":"#FFBF00"},
+      {"index":4,"color":"#FFFF00"},
+      {"index":5,"color":"#BFFF00"},
+      {"index":6,"color":"#80FF00"},
+      {"index":7,"color":"#40FF00"},
+      {"index":8,"color":"#00FF00"},
+      {"index":9,"color":"#00FF40"},
+      {"index":10,"color":"#00FF80"},
+      {"index":11,"color":"#00FFBF"},
+      {"index":12,"color":"#00FFFF"},
+      {"index":13,"color":"#00BFFF"},
+      {"index":14,"color":"#0080FF"},
+      {"index":15,"color":"#0040FF"},
+      {"index":16,"color":"#0000FF"},
+      {"index":17,"color":"#4000FF"},
+      {"index":18,"color":"#8000FF"},
+      {"index":19,"color":"#BF00FF"},
+      {"index":20,"color":"#FF00FF"},
+      {"index":21,"color":"#FF00BF"},
+      {"index":22,"color":"#FF0080"},
+      {"index":23,"color":"#FF0040"},
+      {"index":24,"color":"#FF0000"},
+      {"index":25,"color":"#FF4000"},
+      {"index":26,"color":"#FF8000"},
+      {"index":27,"color":"#FFBF00"},
+      {"index":28,"color":"#FFFF00"},
+      {"index":29,"color":"#BFFF00"}
     ],
     "effect": {"type":"breathe","periodMs":4000,"minPercent":10,"maxPercent":100},
     "save": "now"
@@ -67,7 +89,7 @@ First encode the UTF-8 JSON into the GATT frames of the next section; raw JSON c
 }
 ```
 
-Each pixel's RGB is independent, and the breathing period / brightness range is shared; a different frequency or phase per pixel is not supported. The period is 500-60000ms, and brightness and dimming percentages are 0-100. Unspecified LEDs / fields keep their previous values; the whole-ring `color` and `pixels` cannot be sent at the same time.
+Each pixel's RGB is independent, and the breathing period / brightness range is shared; a different frequency or phase per pixel is not supported. The period is 500-60000ms, and brightness and dimming percentages are 0-100. Unspecified LEDs / fields keep their previous values; the whole-strip `color` and `pixels` cannot be sent at the same time.
 
 Other examples:
 
@@ -101,7 +123,7 @@ After reassembly the response is `{"status":200,"body":{...}}`. The body uses th
 
 `save=auto` (the default when omitted) saves after about 1 second without changes; `now` saves before responding; `none` is a RAM preview and disables the current global auto-save until a subsequent auto / now / save command enables it. The save policy is shared state, and a Wi-Fi controller can also change or save it. get does not enable auto-save; determine save success from saved=true, not from ATT write success alone.
 
-NVS is still state_v2 and is compatible with 2.0.0 (v2 / v3 / v4 are readable; new writes are 45-byte v4); both transports save the same set of settings, and `effect.gamma` also goes through the same validation and fill-in path. Power cycling restores the color scheme and effect; the breathing phase is not saved.
+NVS is still state_v2 and is compatible with 2.0.0 (v2 / v3 / v4 are readable; new writes are 111-byte v5, and migrating legacy 8-LED data fills LEDs 8-29 with warm yellow `#FFAA46`); both transports save the same set of settings, and `effect.gamma` also goes through the same validation and fill-in path. Power cycling restores the color scheme and effect; the breathing phase is not saved.
 
 ## GATT frame v1
 
@@ -115,7 +137,7 @@ Command and Response use the same framing: 6-byte header + non-empty payload.
 | 4 | 2 | sequence, little endian, incrementing continuously from 0 for each message |
 | 6 | variable | JSON UTF-8 bytes, decoded only after reassembly |
 
-The frame limit is `min(actual MTU - 3, 244)`; the payload limit subtracts 6 more. MTU 23 → payload 14; MTU 247 → payload 238. Even with MTU 517 the frame is still limited to ≤244. A single frame has START+END at the same time, flags=03. A split may fall in the middle of a UTF-8 character, but each fragment must not be decoded on its own.
+The frame limit is `min(actual MTU - 3, kMaxFrame=512)`; the payload limit subtracts 6 more. MTU 23 → payload 14; MTU 247 → payload 238; MTU 517 → payload 506 (512 - 6). Old MTU-247 clients still work. A single frame has START+END at the same time, flags=03. A split may fall in the middle of a UTF-8 character, but each fragment must not be decoded on its own.
 
 `{"op":"get"}` with requestId=1:
 
@@ -137,4 +159,4 @@ BLE does not turn off the AP; breathing does not wait for the app and does not w
 
 The ESP32-C3 shares the 2.4GHz radio and uses time-division coexistence; the fixed framework enables `CONFIG_ESP32_WIFI_SW_COEXIST_ENABLE`, and the build additionally checks this setting. Espressif lists the combination of SoftAP connecting / connected plus BLE as usable but with unstable performance, and it cannot be treated as two independent radios; latency, range, and simultaneous-connection stability need to be measured. See [ESP32-C3 RF coexistence](https://docs.espressif.com/projects/esp-idf/en/stable/esp32c3/api-guides/coexist.html).
 
-Build and host protocol tests have passed; new BLE flashing, Android on-device pairing, and dual-radio stress acceptance have not yet been done, see [validation.md](validation.md).
+Build and host protocol tests have passed (including MTU-517 and frame boundaries); on-device 30-LED checks, MTU-517 connection checks, and v2/v3/v4 migration checks are still pending, see [validation.md](validation.md).

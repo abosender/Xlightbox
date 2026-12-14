@@ -13,7 +13,7 @@ constexpr char kSsid[] = "Xlightbox";
 constexpr char kPassword[] = XLIGHTBOX_AP_PASSWORD;
 constexpr int8_t kWifiTxPowerQuarterDbm = 34; // 8.5 dBm; use a lower RF power ceiling.
 constexpr uint8_t kLedPin = 4;  // Board silk: GPIO4 / 4, not physical pin #4.
-constexpr uint16_t kLedCount = 8;
+constexpr uint16_t kLedCount = 30; // Customer variant: 30 LEDs (stock board is 8).
 constexpr uint8_t kResetPin = 9;  // BOOT button, active LOW.
 constexpr uint8_t kMaxOutput = 128; // 100% UI = 128/255 PWM; see hardware.md.
 constexpr uint32_t kAutoSaveMs = 1000;
