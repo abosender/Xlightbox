@@ -105,7 +105,7 @@ async def main():
         fault["storage"] = False
         await page.locator("#defaults").click()
         await expect(page.locator("#status")).to_contain_text("已儲存")
-        assert model["color"] == "#FFAA46" and model["brightness"] == 40 and model["on"]
+        assert model["color"] == "#FFAA46" and model["brightness"] == 45 and model["on"]
         print("PASS: storage failure is visible; restore warm defaults")
 
         model.update(color="#123456", brightness=25, on=True, saved=True)

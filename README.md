@@ -1,23 +1,23 @@
 # Xlightbox 迷你燈箱
 
-ESP32-C3 SuperMini + 30 顆 WS2812 RGB 燈條（客戶版）。燈條由自己的 USB 5V 電源供電、與開發板共地，資料經 74AHCT125 位準轉換後送入 DIN，開發板只負責送資料。開機先恢復最後一次儲存的燈光，再建立 `Xlightbox` Wi-Fi AP 與 BLE 服務，讓手機透過 Captive Portal 或 Android App 設定。
+ESP32-C3 SuperMini + 72 顆 WS2812 RGB 燈條（客戶版）。燈條由自己的 USB 5V 電源供電、與開發板共地，資料經 74AHCT125 位準轉換後送入 DIN，開發板只負責送資料。開機先恢復最後一次儲存的燈光，再建立 `Xlightbox` Wi-Fi AP 與 BLE 服務，讓手機透過 Captive Portal 或 Android App 設定。
 
 ## 已設定的功能
 
-- 30 顆同色或各自不同色；首次開機暖黃 `#FFAA46`，亮度 40%。
+- 72 顆同色或各自不同色；首次開機暖黃 `#FFAA46`，亮度 45%。
 - WPA2 密碼式 AP，SSID `Xlightbox`；公開範例密碼為 `12345678`，可用本機 `include/secrets.h` 設定自己的密碼。
 - 固定入口 **http://192.168.4.1/**，萬用 DNS 與常見 Android／Apple／Windows HTTP 探測導向。
 - 繁體中文手機頁面：選色、快捷色、亮度、開關、恢復暖黃、立即儲存，全程不依賴外網。
-- 調整後約 1 秒自動寫入 NVS，單一版本化 blob（v5，111 bytes）保存 30 顆配色／亮度／開關／效果；相同值不重複寫入，舊 v2／v3／v4（8 顆）設定可自動遷移。
+- 調整後約 1 秒自動寫入 NVS，單一版本化 blob（v6，237 bytes）保存 72 顆配色／亮度／開關／效果；相同值不重複寫入，舊 v2／v3／v4（8 顆）與 v5（30 顆）設定可自動遷移。
 - JSON API 支援 Android／程式控制整圈、指定 LED、同步呼吸與彗星流光，以及暫存預覽／立即保存。呼吸與流光週期可設 0.5～60 秒，由裝置執行。
 - 韌體 2.1.0 新增加密 BLE GATT，與 Wi-Fi 同時啟用並共用設定；1 台 BLE central，系統配對與 bonding。
-- 韌體 2.2.0 新增 native `flow` 效果（`tail` 1～30 顆、`curve` 五種）與 breathe `curve`；2.2.1 起尾巴預設以 gamma 1.8 從 head（1.0）均勻衰減，`effect.gamma` 可在 0.5～3.0 間調整（1.0 為線性），head 永遠最亮。設定一次後由板子自行動畫，App 不需逐幀呼叫 API。
-- 韌體 2.2.2 為客戶 30 顆版本：`config::kLedCount=30`、`light::kCount=30`，API 驗證文字改由編譯期數量產生（`1..30`／`0..29`）。BLE 建議 ATT MTU 517，單 frame 上限 512 bytes，舊 MTU-247 用戶端仍可運作。
+- 韌體 2.2.0 新增 native `flow` 效果（`tail` 1～72 顆、`curve` 五種）與 breathe `curve`；2.2.1 起尾巴預設以 gamma 1.8 從 head（1.0）均勻衰減，`effect.gamma` 可在 0.5～3.0 間調整（1.0 為線性），head 永遠最亮。設定一次後由板子自行動畫，App 不需逐幀呼叫 API。
+- 韌體 2.2.2 為客戶 30 顆版本；**2.2.3** 起客戶版為 72 顆：`config::kLedCount=72`、`light::kCount=72`，API 驗證文字由編譯期數量產生（`1..72`／`0..71`／`1..72`）。BLE 建議 ATT MTU 517、單 frame 上限 512 bytes、完整訊息上限 4096 bytes，舊 MTU-247 用戶端仍可運作；HTTP 請求 body 上限同為 4096 bytes。
 - 燈光關閉狀態也記住；開機後長按 BOOT 三秒可恢復暖黃預設。
 
 「一開機」指韌體開始執行後儘早點燈，仍有晶片啟動時間；燈光不等待 Wi-Fi 或手機連線。剛調整就斷電、尚未儲存的變更不會保留；以頁面的「已儲存」為準。[Espressif Preferences](https://docs.espressif.com/projects/arduino-esp32/en/latest/api/preferences.html)提供掉電後保留設定的 NVS 功能。
 
-**供電：**30 顆 WS2812 全白最壞約 60 mA／顆，合計約 1.8 A；請用燈條專用的 USB 5V 電源（建議至少 2 A，最好 3 A）並與 ESP32 共地，資料經 74AHCT125 位準轉換。不要從開發板的 5V／3V3 腳供應燈條電流。
+**供電：**72 顆 WS2812 全白最壞約 60 mA／顆，合計約 4.3 A；請用燈條專用的 USB 5V 電源（建議 5V／5A，不要用 2 A／3 A）並與 ESP32 共地，資料經 74AHCT125 位準轉換。電源線用短而粗的線徑，必要時在中段加電源注入，避免末端壓降變色。不要從開發板的 5V／3V3 腳供應燈條電流。
 
 ![燈光設定頁面](docs/images/control-page.png)
 
@@ -31,7 +31,7 @@ ESP32-C3 SuperMini + 30 顆 WS2812 RGB 燈條（客戶版）。燈條由自己�
 | 檔案 | 用途 |
 |---|---|
 | `platformio.ini` | 固定版本、4MB C3 編譯與 USB 設定 |
-| `include/config.h` | Wi-Fi 範例設定、GPIO4、30 顆燈、亮度上限 |
+| `include/config.h` | Wi-Fi 範例設定、GPIO4、72 顆燈、亮度上限 |
 | `include/secrets.example.h` | 本機 Wi-Fi 密碼設定範本；`secrets.h` 不提交 Git |
 | `src/main.cpp` | LED、NVS、AP、DNS、HTTP API、BOOT 恢復 |
 | `src/ble_transport.cpp`、`include/ble_*.h` | BLE 加密服務、分段傳輸、指令驗證 |
@@ -60,10 +60,10 @@ ESP32-C3 SuperMini + 30 顆 WS2812 RGB 燈條（客戶版）。燈條由自己�
 
 ## Android／程式控制
 
-韌體 2.0.0 起，App 連上 Xlightbox 後可呼叫 `GET /api/v1/info`、`GET /api/v1/state`、`POST /api/v1/state` 與 `POST /api/v1/save`。所有 30 顆可保持不同顏色並同步呼吸；只改指定 index 不影響其他顆。
+韌體 2.0.0 起，App 連上 Xlightbox 後可呼叫 `GET /api/v1/info`、`GET /api/v1/state`、`POST /api/v1/state` 與 `POST /api/v1/save`。所有 72 顆可保持不同顏色並同步呼吸；只改指定 index 不影響其他顆。
 
 ```json
-{"pixels":[{"index":0,"color":"#FF0000"},{"index":29,"color":"#0000FF"}],"on":true,"brightness":60,"effect":{"type":"breathe","periodMs":4000,"minPercent":10,"maxPercent":100,"curve":"cosine"},"save":"now"}
+{"pixels":[{"index":0,"color":"#FF0000"},{"index":71,"color":"#0000FF"}],"on":true,"brightness":60,"effect":{"type":"breathe","periodMs":4000,"minPercent":10,"maxPercent":100,"curve":"cosine"},"save":"now"}
 ```
 
 將上述 JSON POST 至 `http://192.168.4.1/api/v1/state`。詳細錯誤格式、保存政策及範例見 [API 文件](docs/api.md)。舊網頁可繼續使用，但操作它會切回整圈同色恆亮，畫面會顯示提示。

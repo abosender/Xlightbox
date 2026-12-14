@@ -7,7 +7,8 @@
 using namespace lightble;
 int main() {
   uint8_t packet[kMaxFrame];
-  for (size_t length : {size_t(1), size_t(14), size_t(238), size_t(2048)}) {
+  assert(kMaxMessage == 4096 && kMaxFrame == 512 && kHeader == 6);
+  for (size_t length : {size_t(1), size_t(14), size_t(238), kMaxMessage}) {
     std::string text(length, 'x');
     for (size_t limit : {size_t(20), size_t(182), size_t(244), size_t(514)}) {
       Assembly assembly;
@@ -23,13 +24,13 @@ int main() {
     }
   }
   // MTU 517 asks for 514-byte writes; the frame cap stays 512 bytes total.
-  const std::string wide(2048, 'w');
-  assert(kMaxFrame == 512 && kHeader == 6);
+  const std::string wide(kMaxMessage, 'w');
   assert(frame(wide.data(), wide.size(), 0, 1, 0, 517 - 3, packet) == kMaxFrame);
   assert(frame(wide.data(), wide.size(), 0, 1, 0, 247 - 3, packet) == 244); // legacy MTU 247
-  const std::string text(2049, 'x');
+  // kMaxMessage is the hard message ceiling: 4097 bytes can never be framed.
+  const std::string text(kMaxMessage + 1, 'x');
   assert(frame(text.data(), text.size(), 0, 1, 0, 20, packet) == 0);
-  auto first = [&]() { return frame(text.data(), 2048, 0, 1, 0, 20, packet); };
+  auto first = [&]() { return frame(text.data(), kMaxMessage, 0, 1, 0, 20, packet); };
   for (int mutation = 0; mutation < 7; ++mutation) {
     Assembly a; size_t n = first();
     if (mutation == 0) packet[0] = 2;
@@ -43,7 +44,7 @@ int main() {
   }
   for (int mutation = 0; mutation < 5; ++mutation) {
     Assembly a; size_t n = first(); assert(a.accept(packet, n, 0) == Result::More);
-    n = frame(text.data(), 2048, 14, 1, 1, 20, packet);
+    n = frame(text.data(), kMaxMessage, 14, 1, 1, 20, packet);
     if (mutation == 0) packet[2] = 2; // different request
     if (mutation == 1) packet[4] = 0; // duplicate
     if (mutation == 2) packet[4] = 2; // missing fragment
@@ -55,8 +56,8 @@ int main() {
   assert(!wrap.expired(5) && wrap.expired(kTimeoutMs));
   Assembly overflow;
   size_t offset = 0; uint16_t sequence = 0;
-  while (offset < 2048) {
-    n = frame(text.data(), 2048, offset, 1, sequence++, 20, packet);
+  while (offset < kMaxMessage) {
+    n = frame(text.data(), kMaxMessage, offset, 1, sequence++, 20, packet);
     packet[1] &= ~2; offset += n - kHeader;
     assert(overflow.accept(packet, n, 0) == Result::More);
   }

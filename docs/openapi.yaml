@@ -33,7 +33,7 @@ paths:
       description: >-
         Duplicate pixel indices are rejected. color and pixels are mutually exclusive.
         Repeating the same configuration does not restart the effect or increase revision.
-        Last accepted update wins across clients. At most 2048 body bytes.
+        Last accepted update wins across clients. At most 4096 body bytes.
       requestBody:
         required: true
         content:
@@ -41,7 +41,7 @@ paths:
             schema: {$ref: '#/components/schemas/Update'}
             examples:
               solid:
-                value: {color: '#FFAA46', brightness: 40, 'on': true, effect: {type: static}, save: now}
+                value: {color: '#FFAA46', brightness: 45, 'on': true, effect: {type: static}, save: now}
               individual:
                 value:
                   pixels: [{index: 0, color: '#FF0000'}, {index: 3, color: '#00FF00'}, {index: 29, color: '#0000FF'}]
@@ -96,7 +96,7 @@ components:
       additionalProperties: false
       required: [index, color]
       properties:
-        index: {type: integer, minimum: 0, maximum: 29, description: 'DIN is index 0; physical order follows the strip wiring.'}
+        index: {type: integer, minimum: 0, maximum: 71, description: 'DIN is index 0; physical order follows the strip wiring.'}
         color: {$ref: '#/components/schemas/Color'}
     EffectPatch:
       type: object
@@ -107,7 +107,7 @@ components:
         periodMs: {type: integer, minimum: 500, maximum: 60000, description: 'Full min-max-min cycle for breathe, or one comet loop for flow; omitted retains prior value, initially 4000.'}
         minPercent: {type: integer, minimum: 0, maximum: 100, description: 'Breathe multiplier of master brightness; must be <= maxPercent. Initially 10.'}
         maxPercent: {type: integer, minimum: 0, maximum: 100, description: 'Breathe multiplier of master brightness; must be >= minPercent. Initially 100.'}
-        tail: {type: integer, minimum: 1, maximum: 30, description: 'Flow: number of lit LEDs including the head. Initially 8.'}
+        tail: {type: integer, minimum: 1, maximum: 72, description: 'Flow: number of lit LEDs including the head. Initially 8.'}
         curve: {type: string, enum: [linear, easeIn, easeOut, easeInOut, cosine], description: 'Breathe envelope or flow head easing. Initially cosine.'}
         gamma: {type: number, minimum: 0.5, maximum: 3.0, description: 'Flow tail gamma: factor=pow(1-distance/tail,gamma). 1.0 linear, >1 darker tail. Initially 1.8; omitted retains prior value.'}
     Effect:
@@ -121,12 +121,12 @@ components:
       not: {required: [color, pixels]}
       properties:
         'on': {type: boolean, description: 'False turns output off without discarding colors/effect; an off-to-on transition resumes from minimum.'}
-        brightness: {type: integer, minimum: 0, maximum: 100}
+        brightness: {type: integer, minimum: 0, maximum: 100, description: 'Omitted retains the current value; the factory default after a fresh flash or BOOT reset is 45.'}
         color: {$ref: '#/components/schemas/Color'}
         pixels:
           type: array
           minItems: 1
-          maxItems: 30
+          maxItems: 72
           uniqueItems: true
           description: Partial updates; index must be unique even if colors differ.
           items: {$ref: '#/components/schemas/Pixel'}
@@ -159,8 +159,8 @@ components:
         revision: {type: integer, minimum: 0, maximum: 4294967295, description: 'Changes only on configuration changes; resets on reboot and can wrap.'}
         'on': {type: boolean}
         brightness: {type: integer, minimum: 0, maximum: 100}
-        ledCount: {type: integer, enum: [30]}
-        pixels: {type: array, minItems: 30, maxItems: 30, items: {$ref: '#/components/schemas/Pixel'}}
+        ledCount: {type: integer, enum: [72]}
+        pixels: {type: array, minItems: 72, maxItems: 72, items: {$ref: '#/components/schemas/Pixel'}}
         effect: {$ref: '#/components/schemas/Effect'}
         saved: {type: boolean, description: Current configuration equals last successfully committed state.}
         storageOk: {type: boolean}
@@ -173,12 +173,12 @@ components:
       required: [apiVersion, firmwareVersion, device, deviceId, ledCount, maxOutput, maxRequestBytes, autoSaveMs, effects, breathe, flow]
       properties:
         apiVersion: {type: integer, enum: [1]}
-        firmwareVersion: {type: string, example: 2.2.2}
+        firmwareVersion: {type: string, example: 2.2.3}
         device: {type: string, enum: [Xlightbox]}
         deviceId: {type: string, description: AP MAC address identifying this device.}
-        ledCount: {type: integer, enum: [30]}
+        ledCount: {type: integer, enum: [72]}
         maxOutput: {type: integer, example: 128}
-        maxRequestBytes: {type: integer, enum: [2048]}
+        maxRequestBytes: {type: integer, enum: [4096]}
         autoSaveMs: {type: integer, example: 1000}
         effects: {type: array, items: {type: string, enum: [static, breathe, flow]}}
         transports: {type: array, items: {type: string, enum: [wifi, ble]}, description: 'Added in firmware 2.1.0; BLE uses the same light fields over GATT.'}
@@ -187,7 +187,7 @@ components:
           properties:
             protocolVersion: {type: integer, enum: [1]}
             serviceUuid: {type: string, example: '67d4c100-8c7a-4b75-9f55-23d61482a001'}
-            maxMessageBytes: {type: integer, enum: [2048]}
+            maxMessageBytes: {type: integer, enum: [4096]}
             maxFrameBytes: {type: integer, enum: [512], description: 'Frame cap; preferred ATT MTU is 517, so a frame payload is at most 506 bytes.'}
             encrypted: {type: boolean, enum: [true], description: 'Encryption is required for BLE control, not a live connection status.'}
             maxConnections: {type: integer, enum: [1]}
@@ -205,7 +205,7 @@ components:
           properties:
             minPeriodMs: {type: integer, enum: [500]}
             maxPeriodMs: {type: integer, enum: [60000]}
-            maxTail: {type: integer, enum: [30]}
+            maxTail: {type: integer, enum: [72]}
             gamma:
               type: object
               required: [min, max, default]
@@ -225,7 +225,7 @@ components:
         application/json:
           schema: {$ref: '#/components/schemas/Error'}
     SizeError:
-      description: JSON exceeds 2048 bytes; no configuration is applied
+      description: JSON exceeds 4096 bytes; no configuration is applied
       content:
         application/json:
           schema: {$ref: '#/components/schemas/Error'}

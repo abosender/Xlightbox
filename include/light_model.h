@@ -5,7 +5,7 @@
 #include <cstring>
 
 namespace light {
-constexpr size_t kCount = 30; // Customer variant: 30 LEDs; v2..v4 records hold 8.
+constexpr size_t kCount = 72; // Customer variant: 72 LEDs; v2..v4 records hold 8, v5 holds 30.
 // Flow tail gamma (effect.gamma): pow(linear, gamma). Stored as gamma*50 so the
 // NVS record stays byte-exact; gammaQ 90 = 1.8, the 2.2.1 default.
 constexpr double kMinTailGamma = 0.5, kMaxTailGamma = 3.0;
@@ -16,7 +16,7 @@ enum class Effect : uint8_t { Static = 0, Breathe = 1, Flow = 2 };
 enum class Curve : uint8_t { Linear = 0, EaseIn = 1, EaseOut = 2, EaseInOut = 3, Cosine = 4 };
 struct State {
   std::array<Color, kCount> colors;
-  uint8_t brightness = 40;
+  uint8_t brightness = 45;
   bool on = true;
   Effect effect = Effect::Static;
   uint32_t periodMs = 4000;
@@ -129,13 +129,17 @@ inline uint32_t advancePhase(uint32_t phase, uint32_t elapsed, uint32_t period) 
 // v2 (42 bytes), v3 (44 bytes) and v4 (45 bytes) were written by the 8-LED
 // firmware and remain readable for migration; they keep byte 4 = 8 and their
 // own sizes. v5 is the 30-LED record: same header as v4 (gammaQ at byte 16,
-// colors from byte 17), size 21 + 30*3 = 111 bytes.
-constexpr size_t kLegacyCount = 8; // LED count baked into every v2..v4 record.
-constexpr size_t kRecordSizeV2 = 18 + kLegacyCount * 3; // 42, colors at byte 14
-constexpr size_t kRecordSizeV3 = 20 + kLegacyCount * 3; // 44, colors at byte 16
-constexpr size_t kRecordSizeV4 = 21 + kLegacyCount * 3; // 45, colors at byte 17
-constexpr size_t kRecordSize = 21 + kCount * 3;         // 111, colors at byte 17
+// colors from byte 17), size 21 + 30*3 = 111 bytes. v6 is the current 72-LED
+// record: same header, version 6, byte 4 = 72, size 21 + 72*3 = 237 bytes.
+constexpr size_t kLegacyCount = 8;   // LED count baked into every v2..v4 record.
+constexpr size_t kLegacyV5Count = 30; // LED count baked into every v5 record.
+constexpr size_t kRecordSizeV2 = 18 + kLegacyCount * 3;      // 42, colors at byte 14
+constexpr size_t kRecordSizeV3 = 20 + kLegacyCount * 3;      // 44, colors at byte 16
+constexpr size_t kRecordSizeV4 = 21 + kLegacyCount * 3;      // 45, colors at byte 17
+constexpr size_t kRecordSizeV5 = 21 + kLegacyV5Count * 3;    // 111, colors at byte 17
+constexpr size_t kRecordSize = 21 + kCount * 3;              // 237, colors at byte 17
 using Record = std::array<uint8_t, kRecordSize>;
+using RecordV5 = std::array<uint8_t, kRecordSizeV5>;
 using RecordV4 = std::array<uint8_t, kRecordSizeV4>;
 using RecordV3 = std::array<uint8_t, kRecordSizeV3>;
 using RecordV2 = std::array<uint8_t, kRecordSizeV2>;
@@ -155,7 +159,7 @@ inline uint32_t read32(const uint8_t *in) {
 }
 inline Record encode(const State &s) {
   Record bytes{};
-  bytes[0] = 'X'; bytes[1] = 'L'; bytes[2] = 'B'; bytes[3] = 5;
+  bytes[0] = 'X'; bytes[1] = 'L'; bytes[2] = 'B'; bytes[3] = 6;
   bytes[4] = kCount; bytes[5] = s.brightness; bytes[6] = s.on ? 1 : 0;
   bytes[7] = uint8_t(s.effect); write32(&bytes[8], s.periodMs);
   bytes[12] = s.minPercent; bytes[13] = s.maxPercent;
@@ -170,16 +174,18 @@ inline Record encode(const State &s) {
 }
 inline bool decode(const uint8_t *data, size_t size, State &out) {
   if (size != kRecordSizeV2 && size != kRecordSizeV3 && size != kRecordSizeV4 &&
-      size != kRecordSize) return false;
+      size != kRecordSizeV5 && size != kRecordSize) return false;
   if (data[0] != 'X' || data[1] != 'L' || data[2] != 'B' || data[6] > 1) return false;
   const uint8_t version = data[3];
   if (version == 2 && size != kRecordSizeV2) return false;
   if (version == 3 && size != kRecordSizeV3) return false;
   if (version == 4 && size != kRecordSizeV4) return false;
-  if (version == 5 && size != kRecordSize) return false;
-  if (version < 2 || version > 5) return false;
-  // Byte 4 stores the LED count of the writer, so v2..v4 must still say 8 here.
-  const size_t storedCount = version >= 5 ? kCount : kLegacyCount;
+  if (version == 5 && size != kRecordSizeV5) return false;
+  if (version == 6 && size != kRecordSize) return false;
+  if (version < 2 || version > 6) return false;
+  // Byte 4 stores the LED count of the writer, so v2..v4 must still say 8 and
+  // v5 must say 30 here.
+  const size_t storedCount = version >= 6 ? kCount : (version == 5 ? kLegacyV5Count : kLegacyCount);
   if (data[4] != storedCount) return false;
   if (read32(&data[size - 4]) != crc32(data, size - 4)) return false;
   State next; // LEDs past the stored count keep the warm-yellow default.
@@ -196,6 +202,7 @@ inline bool decode(const uint8_t *data, size_t size, State &out) {
   return true;
 }
 inline bool decode(const Record &bytes, State &out) { return decode(bytes.data(), bytes.size(), out); }
+inline bool decode(const RecordV5 &bytes, State &out) { return decode(bytes.data(), bytes.size(), out); }
 inline bool decode(const RecordV4 &bytes, State &out) { return decode(bytes.data(), bytes.size(), out); }
 inline bool decode(const RecordV3 &bytes, State &out) { return decode(bytes.data(), bytes.size(), out); }
 inline bool decode(const RecordV2 &bytes, State &out) { return decode(bytes.data(), bytes.size(), out); }

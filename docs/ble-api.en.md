@@ -1,4 +1,4 @@
-# BLE API v1 (firmware 2.1.0 and later; customer build 2.2.2)
+# BLE API v1 (firmware 2.1.0 and later; customer build 2.2.3)
 
 The ESP32-C3 starts the `Xlightbox` Wi-Fi AP and a BLE peripheral at the same time. The hardware wiring is unchanged and no additional Bluetooth module is needed. BLE can control the device on its own while the phone is not connected to the device Wi-Fi, and can also be used at the same time as Wi-Fi controllers.
 
@@ -32,7 +32,7 @@ Android: [BLE client](../examples/android/XlightboxBleClient.kt), [codec](../exa
 
 ## JSON API
 
-First encode the UTF-8 JSON into the GATT frames of the next section; raw JSON cannot be written directly. The complete JSON (including the envelope) is at most 2048 bytes; a complete 30-pixel state is about 1 KB, so it still fits.
+First encode the UTF-8 JSON into the GATT frames of the next section; raw JSON cannot be written directly. The complete JSON (including the envelope) is at most 4096 bytes (`kMaxMessage=4096`, `info.ble.maxMessageBytes`); a complete 72-pixel state measured about 2.5 KB (2,525 bytes for a get reply), so it still fits.
 
 | BLE request | Corresponding Wi-Fi API | Response body |
 |---|---|---|
@@ -43,7 +43,7 @@ First encode the UTF-8 JSON into the GATT frames of the next section; raw JSON c
 
 `state` follows the Update schema of the [HTTP API](api.md). `op` is case-sensitive; unknown fields are rejected. `info/get/save` do not accept an extra state. A complete set is applied only after validation succeeds; it does not change only the first few pixels.
 
-**30 pixels each with a different color, synchronized 4-second breathing, and saved:**
+**72 pixels each with a different color, synchronized 4-second breathing, and saved (measured: 2,362 bytes, 5 frames at MTU 517):**
 
 ```json
 {
@@ -81,7 +81,49 @@ First encode the UTF-8 JSON into the GATT frames of the next section; raw JSON c
       {"index":26,"color":"#FF8000"},
       {"index":27,"color":"#FFBF00"},
       {"index":28,"color":"#FFFF00"},
-      {"index":29,"color":"#BFFF00"}
+      {"index":29,"color":"#BFFF00"},
+      {"index":30,"color":"#80FF00"},
+      {"index":31,"color":"#40FF00"},
+      {"index":32,"color":"#00FF00"},
+      {"index":33,"color":"#00FF40"},
+      {"index":34,"color":"#00FF80"},
+      {"index":35,"color":"#00FFBF"},
+      {"index":36,"color":"#00FFFF"},
+      {"index":37,"color":"#00BFFF"},
+      {"index":38,"color":"#0080FF"},
+      {"index":39,"color":"#0040FF"},
+      {"index":40,"color":"#0000FF"},
+      {"index":41,"color":"#4000FF"},
+      {"index":42,"color":"#8000FF"},
+      {"index":43,"color":"#BF00FF"},
+      {"index":44,"color":"#FF00FF"},
+      {"index":45,"color":"#FF00BF"},
+      {"index":46,"color":"#FF0080"},
+      {"index":47,"color":"#FF0040"},
+      {"index":48,"color":"#FF0000"},
+      {"index":49,"color":"#FF4000"},
+      {"index":50,"color":"#FF8000"},
+      {"index":51,"color":"#FFBF00"},
+      {"index":52,"color":"#FFFF00"},
+      {"index":53,"color":"#BFFF00"},
+      {"index":54,"color":"#80FF00"},
+      {"index":55,"color":"#40FF00"},
+      {"index":56,"color":"#00FF00"},
+      {"index":57,"color":"#00FF40"},
+      {"index":58,"color":"#00FF80"},
+      {"index":59,"color":"#00FFBF"},
+      {"index":60,"color":"#00FFFF"},
+      {"index":61,"color":"#00BFFF"},
+      {"index":62,"color":"#0080FF"},
+      {"index":63,"color":"#0040FF"},
+      {"index":64,"color":"#0000FF"},
+      {"index":65,"color":"#4000FF"},
+      {"index":66,"color":"#8000FF"},
+      {"index":67,"color":"#BF00FF"},
+      {"index":68,"color":"#FF00FF"},
+      {"index":69,"color":"#FF00BF"},
+      {"index":70,"color":"#FF0080"},
+      {"index":71,"color":"#FF0040"}
     ],
     "effect": {"type":"breathe","periodMs":4000,"minPercent":10,"maxPercent":100},
     "save": "now"
@@ -94,7 +136,7 @@ Each pixel's RGB is independent, and the breathing period / brightness range is 
 Other examples:
 
 ```json
-{"op":"set","state":{"color":"#FFAA46","brightness":40,"on":true,"effect":{"type":"static"},"save":"now"}}
+{"op":"set","state":{"color":"#FFAA46","brightness":45,"on":true,"effect":{"type":"static"},"save":"now"}}
 ```
 
 ```json
@@ -123,7 +165,7 @@ After reassembly the response is `{"status":200,"body":{...}}`. The body uses th
 
 `save=auto` (the default when omitted) saves after about 1 second without changes; `now` saves before responding; `none` is a RAM preview and disables the current global auto-save until a subsequent auto / now / save command enables it. The save policy is shared state, and a Wi-Fi controller can also change or save it. get does not enable auto-save; determine save success from saved=true, not from ATT write success alone.
 
-NVS is still state_v2 and is compatible with 2.0.0 (v2 / v3 / v4 are readable; new writes are 111-byte v5, and migrating legacy 8-LED data fills LEDs 8-29 with warm yellow `#FFAA46`); both transports save the same set of settings, and `effect.gamma` also goes through the same validation and fill-in path. Power cycling restores the color scheme and effect; the breathing phase is not saved.
+NVS is still state_v2 and is compatible with 2.0.0 (v2 / v3 / v4 from the 8-LED build and v5 from the 30-LED build are readable; new writes are 237-byte v6, and migration fills LEDs 8-71 for v2-v4 and LEDs 30-71 for v5 with warm yellow `#FFAA46`); both transports save the same set of settings, and `effect.gamma` also goes through the same validation and fill-in path. Power cycling restores the color scheme and effect; the breathing phase is not saved.
 
 ## GATT frame v1
 
@@ -137,7 +179,7 @@ Command and Response use the same framing: 6-byte header + non-empty payload.
 | 4 | 2 | sequence, little endian, incrementing continuously from 0 for each message |
 | 6 | variable | JSON UTF-8 bytes, decoded only after reassembly |
 
-The frame limit is `min(actual MTU - 3, kMaxFrame=512)`; the payload limit subtracts 6 more. MTU 23 → payload 14; MTU 247 → payload 238; MTU 517 → payload 506 (512 - 6). Old MTU-247 clients still work. A single frame has START+END at the same time, flags=03. A split may fall in the middle of a UTF-8 character, but each fragment must not be decoded on its own.
+The frame limit is `min(actual MTU - 3, kMaxFrame=512)`; the payload limit subtracts 6 more. MTU 23 → payload 14; MTU 247 → payload 238; MTU 517 → payload 506 (512 - 6). Old MTU-247 clients still work. The reassembled JSON is capped at `kMaxMessage=4096` in both directions; a 4096-byte message is 9 frames at MTU 517 (8×506 + 48). A single frame has START+END at the same time, flags=03. A split may fall in the middle of a UTF-8 character, but each fragment must not be decoded on its own.
 
 `{"op":"get"}` with requestId=1:
 
@@ -159,4 +201,4 @@ BLE does not turn off the AP; breathing does not wait for the app and does not w
 
 The ESP32-C3 shares the 2.4GHz radio and uses time-division coexistence; the fixed framework enables `CONFIG_ESP32_WIFI_SW_COEXIST_ENABLE`, and the build additionally checks this setting. Espressif lists the combination of SoftAP connecting / connected plus BLE as usable but with unstable performance, and it cannot be treated as two independent radios; latency, range, and simultaneous-connection stability need to be measured. See [ESP32-C3 RF coexistence](https://docs.espressif.com/projects/esp-idf/en/stable/esp32c3/api-guides/coexist.html).
 
-Build and host protocol tests have passed (including MTU-517 and frame boundaries); on-device 30-LED checks, MTU-517 connection checks, and v2/v3/v4 migration checks are still pending, see [validation.md](validation.md).
+Build and host protocol tests have passed (including MTU-517 and frame boundaries); on-device 72-LED display, MTU 517 fragmentation (a 72-pixel set is 2,362 bytes in 5 frames), and v2-v5 NVS migration have all been validated on hardware, see [validation.md](validation.md).
