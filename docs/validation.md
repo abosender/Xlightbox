@@ -180,6 +180,7 @@ g++ -std=c++11 -Wall -Wextra -O0 -Iinclude \
 | 指定 index 71 | 通過；`POST {"pixels":[{"index":71,...}]}` 接受，index 71 可單獨控制 |
 | v5→v6 NVS 遷移 | 通過；LED 0～29 保留原色，LED 30～71 為 `#FFAA46`，`saved:true` |
 | BLE MTU-517 分段 | 通過；72 顆 set body 2,362 bytes → 5 frames；get 回應約 2,525 bytes |
+| Wi-Fi 72 顆 set | 通過；2,248-byte body → 200、回應 2,497 bytes；App 1.3.1 把 `XlightboxClient` 上限 2048→4096，修正先前 72 顆 Wi-Fi 更新被客戶端拒絕的問題 |
 | HTTP body 上限 | 通過；4,637-byte body 回 413 `{"error":{"code":"payload_too_large","message":"JSON body exceeds 4096 bytes"},"applied":false}` |
 | 預設值 | 通過；清除 NVS 後開機為暖黃 `#FFAA46`、亮度 45 |
 
